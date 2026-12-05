@@ -1,0 +1,6 @@
+/target/
+/backup/
+/work_app/
+/proxy_hidapi/target/
+*.log
+*.pdb
