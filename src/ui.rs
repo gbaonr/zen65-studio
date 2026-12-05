@@ -64,10 +64,13 @@ pub struct Zen65StudioApp {
     selected_macro: usize,
     new_action_key_idx: usize,
     new_action_delay_ms: u16,
+    snap_dir: Option<std::path::PathBuf>,
+    snap_step: usize,
+    snap_wait_frames: u8,
 }
 
 impl Zen65StudioApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, snap_dir: Option<std::path::PathBuf>) -> Self {
         Self::configure_theme(&cc.egui_ctx);
         let mut app = Self {
             client: None,
@@ -86,6 +89,9 @@ impl Zen65StudioApp {
             selected_macro: 0,
             new_action_key_idx: 0,
             new_action_delay_ms: 20,
+            snap_dir,
+            snap_step: 0,
+            snap_wait_frames: 0,
         };
         app.reconnect_and_read();
         app
@@ -351,7 +357,7 @@ impl Zen65StudioApp {
             return;
         };
 
-        let avail_w = ui.available_width().min(980.0);
+        let avail_w = ui.available_width();
         let unit = (avail_w - 24.0) / 16.0;
         let key_h = (unit * 0.88).clamp(32.0, 52.0);
         let gap = 4.0;
@@ -608,7 +614,10 @@ impl Zen65StudioApp {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui
-                            .add(egui::Button::new("Apply Lighting").fill(ACCENT))
+                            .add(
+                                egui::Button::new(RichText::new("Apply Lighting").color(Color32::WHITE).strong())
+                                    .fill(ACCENT),
+                            )
                             .clicked()
                         {
                             trigger_apply_fn = true;
@@ -866,7 +875,16 @@ impl Zen65StudioApp {
                         }
                     }
                     ui.add_space(12.0);
-                    if ui.add(egui::Button::new("Write Macros to Keyboard").fill(ACCENT)).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Write Macros to Keyboard")
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(ACCENT),
+                        )
+                        .clicked() {
                         trigger_write = true;
                     }
                 });
@@ -992,7 +1010,16 @@ impl Zen65StudioApp {
                 });
 
                 ui.add_space(10.0);
-                if ui.add(egui::Button::new("Apply System Settings").fill(ACCENT)).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Apply System Settings")
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(ACCENT),
+                    )
+                    .clicked() {
                     trigger = true;
                 }
             });
@@ -1033,6 +1060,50 @@ impl Zen65StudioApp {
 
 impl eframe::App for Zen65StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(dir) = self.snap_dir.clone() {
+            let tabs = [
+                (MainTab::Light, "ui_light.png"),
+                (MainTab::Keys, "ui_keys.png"),
+                (MainTab::Macro, "ui_macro.png"),
+                (MainTab::Other, "ui_other.png"),
+                (MainTab::Log, "ui_log.png"),
+            ];
+            let mut saved_img = None;
+            ctx.input(|i| {
+                for ev in &i.raw.events {
+                    if let egui::Event::Screenshot { image, .. } = ev {
+                        saved_img = Some(image.clone());
+                    }
+                }
+            });
+            if let Some(img) = saved_img {
+                if let Some((_, fname)) = tabs.get(self.snap_step) {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    let _ = image::save_buffer(
+                        dir.join(fname),
+                        &rgba,
+                        img.width() as u32,
+                        img.height() as u32,
+                        image::ColorType::Rgba8,
+                    );
+                }
+                self.snap_step += 1;
+                self.snap_wait_frames = 0;
+                if self.snap_step >= tabs.len() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            if let Some((t, _)) = tabs.get(self.snap_step) {
+                self.tab = *t;
+                self.snap_wait_frames += 1;
+                if self.snap_wait_frames == 3 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                }
+                ctx.request_repaint();
+            }
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_APP).inner_margin(14.0))
             .show(ctx, |ui| {

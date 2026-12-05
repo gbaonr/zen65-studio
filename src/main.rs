@@ -35,6 +35,24 @@ fn run_cli_probe(args: &[String]) -> Result<(), String> {
         state.function.stage2_sleep_sec
     );
 
+    if let Some(pos) = args.iter().position(|a| a == "--restore") {
+        let in_path = args
+            .get(pos + 1)
+            .ok_or_else(|| "--restore requires a file path".to_string())?;
+        let text = std::fs::read_to_string(in_path).map_err(|e| e.to_string())?;
+        let b: crate::protocol::KeyboardBackup =
+            serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        client.write_function(&b.function)?;
+        for (layer, slots) in b.key_layers.iter().enumerate().take(4) {
+            client.write_layer(layer as u8, slots)?;
+        }
+        client.write_key_colors(&b.key_colors)?;
+        if !b.macros.is_empty() {
+            client.write_macros(&b.macros)?;
+        }
+        println!("Restored backup from {in_path}");
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--backup") {
         let out_path = args
             .get(pos + 1)
@@ -46,36 +64,81 @@ fn run_cli_probe(args: &[String]) -> Result<(), String> {
     }
 
     if args.iter().any(|a| a == "--self-test") {
-        // Safe hardware round-trip test: saves original state, tests changing one field
-        // on Zone0 & FN3 Esc, verifies read-back matches, and immediately restores original.
+        // Safe hardware round-trip test across all 5 categories:
+        // saves original state, changes one field per test, reads back from device, and restores.
         let orig_fn = state.function.clone();
         let orig_fn3 = state.key_layers[3].clone();
+        let orig_colors = state.key_colors.clone();
+        let orig_macros = state.macros.clone();
 
-        // 1. Test lighting brightness change (20% -> read back -> restore)
+        // 1. Light: mode=2 (mode 3), brightness=20%, speed=2, colorful=false, rgb=#00FF80
         let mut test_fn = orig_fn.clone();
-        test_fn.zones[0].set_brightness_pct(20);
+        for z in &mut test_fn.zones {
+            z.mode = 2;
+            z.set_brightness_pct(20);
+            z.speed = 2;
+            z.colorful = false;
+            z.r = 0x00;
+            z.g = 0xFF;
+            z.b = 0x80;
+        }
         client.write_function(&test_fn)?;
-        let read1 = client.read_all()?;
-        assert_eq!(read1.function.zones[0].brightness_pct(), 20, "brightness roundtrip failed");
+        let r1 = client.read_all()?;
+        assert_eq!(r1.function.zones[0], test_fn.zones[0], "light roundtrip failed");
+        println!("PASS [1/5]: Light mode/brightness/speed/color write + readback");
 
-        // Restore lighting immediately
+        // 2. Other: toggle win_lock + wasd_swap + key_sensitivity=2
+        let mut test_other = orig_fn.clone();
+        test_other.win_lock = !orig_fn.win_lock;
+        test_other.wasd_swap = !orig_fn.wasd_swap;
+        test_other.key_sensitivity = 2;
+        client.write_function(&test_other)?;
+        let r2 = client.read_all()?;
+        assert_eq!(r2.function.win_lock, test_other.win_lock, "win_lock roundtrip failed");
+        assert_eq!(r2.function.wasd_swap, test_other.wasd_swap, "wasd_swap roundtrip failed");
+        assert_eq!(r2.function.key_sensitivity, 2, "key_sensitivity roundtrip failed");
         client.write_function(&orig_fn)?;
-        let read2 = client.read_all()?;
-        assert_eq!(read2.function.to_bytes(), orig_fn.to_bytes(), "function restore failed");
-        println!("PASS: Function/Light write + verify + restore");
+        let r2_rest = client.read_all()?;
+        assert_eq!(r2_rest.function.to_bytes(), orig_fn.to_bytes(), "function restore failed");
+        println!("PASS [2/5]: Other settings write + readback + restore");
 
-        // 2. Test FN3 slot 0 (Esc -> A -> read back -> restore)
+        // 3. Per-key custom RGB (0x23): set LED 0 (Esc) to #123456 -> readback -> restore
+        let mut test_colors = orig_colors.clone();
+        test_colors[0] = [0x12, 0x34, 0x56];
+        client.write_key_colors(&test_colors)?;
+        let r3 = client.read_all()?;
+        assert_eq!(r3.key_colors[0], [0x12, 0x34, 0x56], "key_colors roundtrip failed");
+        client.write_key_colors(&orig_colors)?;
+        let r3_rest = client.read_all()?;
+        assert_eq!(r3_rest.key_colors, orig_colors, "key_colors restore failed");
+        println!("PASS [3/5]: Custom RGB (0x23) write + readback + restore");
+
+        // 4. Keys FN3 slot 0 (Esc -> A -> readback -> restore)
         let mut test_fn3 = orig_fn3.clone();
-        test_fn3[0] = [0x10, 0x00, 0x04]; // A
+        test_fn3[0] = [0x10, 0x00, 0x04];
         client.write_layer(3, &test_fn3)?;
-        let read3 = client.read_all()?;
-        assert_eq!(read3.key_layers[3][0], [0x10, 0x00, 0x04], "FN3 key write failed");
-
-        // Restore FN3 immediately
+        let r4 = client.read_all()?;
+        assert_eq!(r4.key_layers[3][0], [0x10, 0x00, 0x04], "FN3 key write failed");
         client.write_layer(3, &orig_fn3)?;
-        let read4 = client.read_all()?;
-        assert_eq!(read4.key_layers[3], orig_fn3, "FN3 restore failed");
-        println!("PASS: KeyMatrix FN3 write + verify + restore");
+        let r4_rest = client.read_all()?;
+        assert_eq!(r4_rest.key_layers[3], orig_fn3, "FN3 restore failed");
+        println!("PASS [4/5]: KeyMatrix FN3 write + readback + restore");
+
+        // 5. Macro (0x2D): write 1 macro (tap A) -> readback -> restore
+        let test_macros = vec![crate::protocol::MacroItem {
+            name: "M0".into(),
+            actions: vec![
+                crate::protocol::MacroAction { delay_ms: 20, is_press: true, action_type: 0, hid_usage: 0x04 },
+                crate::protocol::MacroAction { delay_ms: 20, is_press: false, action_type: 0, hid_usage: 0x04 },
+            ],
+        }];
+        client.write_macros(&test_macros)?;
+        let r5 = client.read_all()?;
+        assert_eq!(r5.macros, test_macros, "macro roundtrip failed");
+        client.write_macros(&orig_macros)?;
+        let r5_rest = client.read_all()?;
+        assert_eq!(r5_rest.macros, orig_macros, "macro restore failed");
+        println!("PASS [5/5]: Macro (0x2D) write + readback + restore");
     }
 
     Ok(())
@@ -83,13 +146,22 @@ fn run_cli_probe(args: &[String]) -> Result<(), String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--probe" || a == "--backup" || a == "--self-test") {
+    if args
+        .iter()
+        .any(|a| a == "--probe" || a == "--backup" || a == "--self-test" || a == "--restore")
+    {
         if let Err(e) = run_cli_probe(&args) {
             eprintln!("Error: {e}");
             std::process::exit(1);
         }
         return Ok(());
     }
+
+    let snap_dir = args
+        .iter()
+        .position(|a| a == "--snap-dir")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from);
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -101,6 +173,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Zen65 Studio",
         options,
-        Box::new(|cc| Ok(Box::new(ui::Zen65StudioApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(ui::Zen65StudioApp::new(cc, snap_dir)))),
     )
 }

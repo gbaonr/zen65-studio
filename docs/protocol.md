@@ -91,9 +91,11 @@ Observed live response (`gbaonr` Zen65 wired):
 | Byte(s) | Field | Values / Encoding |
 | --- | --- | --- |
 | `0..1` | Reserved | `0x00, 0x00` |
-| `2..10` | **Zone 0 (Background Light)** | 9 bytes (see struct below) |
-| `11..19` | **Zone 1 (Border Light)** | 9 bytes (same struct) |
-| `20..28` | **Zone 2 (Logo Light)** | 9 bytes (same struct) |
+| `2..9` | **Zone 0 (Background Light)** | 8 bytes (see struct below) |
+| `10..11` | Reserved | `0x00, 0x00` |
+| `12..19` | **Zone 1 (Border Light)** | 8 bytes (same struct) |
+| `20` | Reserved | `0x00` |
+| `21..28` | **Zone 2 (Logo Light)** | 8 bytes (same struct) |
 | `29` | `anti_ghosting` (NKRO) | `1` = ON (all keys), `0` = OFF |
 | `30` | `mac_mode` (WIN/MAC) | `0` = WIN, `1` = MAC |
 | `31` | `win_lock` | `0` = unlocked, `1` = Win Lock ON |
@@ -103,7 +105,7 @@ Observed live response (`gbaonr` Zen65 wired):
 | `37..39` | `stage2_sleep_sec` | Observed `00 b4 00` (`180`s = `3` min) |
 | `40..63` | Reserved | `0x00` |
 
-### 9-Byte Light Zone Struct (starts at `[2]`, `[11]`, `[20]`)
+### 8-Byte Light Zone Struct (starts at `[2]`, `[12]`, `[21]`)
 
 | Rel Offset | Field | Values |
 | --- | --- | --- |
@@ -115,7 +117,6 @@ Observed live response (`gbaonr` Zen65 wired):
 | `+5` | `r` | `0..=255` |
 | `+6` | `g` | `0..=255` |
 | `+7` | `b` | `0..=255` |
-| `+8` | `reserved` | `0x00` |
 
 ---
 

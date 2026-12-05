@@ -207,7 +207,6 @@ impl LightZone {
         s[5] = self.r;
         s[6] = self.g;
         s[7] = self.b;
-        s[8] = 0x00;
     }
 
     pub fn brightness_pct(&self) -> u8 {
@@ -241,9 +240,9 @@ impl FunctionConfig {
         if b.len() < 64 {
             return Err(format!("FunctionConfig requires 64 bytes, got {}", b.len()));
         }
-        let z0 = LightZone::from_slice(&b[2..11]);
-        let z1 = LightZone::from_slice(&b[11..20]);
-        let z2 = LightZone::from_slice(&b[20..29]);
+        let z0 = LightZone::from_slice(&b[2..10]);
+        let z1 = LightZone::from_slice(&b[12..20]);
+        let z2 = LightZone::from_slice(&b[21..29]);
         Ok(Self {
             raw: b[..64].to_vec(),
             zones: [z0, z1, z2],
@@ -261,9 +260,9 @@ impl FunctionConfig {
         let mut out = [0u8; 64];
         let copy_len = self.raw.len().min(64);
         out[..copy_len].copy_from_slice(&self.raw[..copy_len]);
-        self.zones[0].write_to_slice(&mut out[2..11]);
-        self.zones[1].write_to_slice(&mut out[11..20]);
-        self.zones[2].write_to_slice(&mut out[20..29]);
+        self.zones[0].write_to_slice(&mut out[2..10]);
+        self.zones[1].write_to_slice(&mut out[12..20]);
+        self.zones[2].write_to_slice(&mut out[21..29]);
         out[29] = u8::from(self.anti_ghosting);
         out[30] = u8::from(self.mac_mode);
         out[31] = u8::from(self.win_lock);
@@ -440,9 +439,9 @@ mod tests {
     #[test]
     fn function_config_roundtrip() {
         let mut raw = [0u8; 64];
-        raw[2..11].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00, 0x00]);
-        raw[11..20].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00, 0x00]);
-        raw[20..29].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00, 0x00]);
+        raw[2..10].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00]);
+        raw[12..20].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00]);
+        raw[21..29].copy_from_slice(&[0x01, 0xA0, 0x04, 0x01, 0x00, 0xFF, 0x00, 0x00]);
         raw[29] = 1;
         raw[35] = 0x78;
         raw[38] = 0xB4;
