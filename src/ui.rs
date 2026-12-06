@@ -48,31 +48,120 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
+/// Frosted-glass card: translucent fill so the background glow shows through.
 fn card() -> egui::Frame {
     egui::Frame::none()
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .rounding(Rounding::same(12.0))
+        .fill(Color32::from_rgba_unmultiplied(26, 28, 38, 190))
+        .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(18)))
+        .rounding(Rounding::same(14.0))
         .inner_margin(16.0)
+        .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 8.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(70) })
+}
+
+/// Map an egui key to its USB HID usage, so a real key press can light the matching on-screen key.
+fn hid_usage(k: egui::Key) -> Option<u8> {
+    use egui::Key::*;
+    let letters = [A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z];
+    if let Some(i) = letters.iter().position(|x| *x == k) {
+        return Some(0x04 + i as u8);
+    }
+    let digits = [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0];
+    if let Some(i) = digits.iter().position(|x| *x == k) {
+        return Some(0x1E + i as u8);
+    }
+    let fkeys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    if let Some(i) = fkeys.iter().position(|x| *x == k) {
+        return Some(0x3A + i as u8);
+    }
+    Some(match k {
+        Enter => 0x28, Escape => 0x29, Backspace => 0x2A, Tab => 0x2B, Space => 0x2C,
+        Minus => 0x2D, Equals => 0x2E, OpenBracket => 0x2F, CloseBracket => 0x30, Backslash => 0x31,
+        Semicolon => 0x33, Quote => 0x34, Backtick => 0x35, Comma => 0x36, Period => 0x37, Slash => 0x38,
+        Insert => 0x49, Home => 0x4A, PageUp => 0x4B, Delete => 0x4C, End => 0x4D, PageDown => 0x4E,
+        ArrowRight => 0x4F, ArrowLeft => 0x50, ArrowDown => 0x51, ArrowUp => 0x52,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GlassKind {
+    Ghost,
+    Primary,
+    Chip { active: bool },
+}
+
+/// "Hyperglass" button: translucent body, top sheen, bright rim, hover glow and a small press-in.
+struct Glass {
+    text: String,
+    kind: GlassKind,
+}
+
+impl egui::Widget for Glass {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let font = FontId::proportional(13.5);
+        let galley = ui.painter().layout_no_wrap(self.text.clone(), font, Color32::WHITE);
+        let want = galley.size() + Vec2::new(28.0, 14.0);
+        let mut size = Vec2::new(want.x.max(ui.spacing().interact_size.x), want.y.max(32.0));
+        // Respect ui.add_sized(): it gives a justified layout with the requested size.
+        if ui.layout().horizontal_justify() {
+            size.x = size.x.max(ui.available_width());
+        }
+        if ui.layout().vertical_justify() {
+            size.y = size.y.max(ui.available_height());
+        }
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        if !ui.is_rect_visible(rect) {
+            return resp;
+        }
+        let ctx = ui.ctx();
+        let hov = ctx.animate_bool(resp.id.with("h"), resp.hovered());
+        let down = ctx.animate_bool_with_time(resp.id.with("d"), resp.is_pointer_button_down_on(), 0.06);
+        let filled = match self.kind {
+            GlassKind::Primary => true,
+            GlassKind::Chip { active } => active,
+            GlassKind::Ghost => false,
+        };
+        let on = ctx.animate_bool(resp.id.with("on"), filled);
+        let r = rect.shrink(down * 1.5).translate(Vec2::new(0.0, down * 1.0));
+        let round = Rounding::same(10.0);
+        let p = ui.painter();
+
+        // Glow behind (hover / active)
+        let glow = ACCENT.gamma_multiply(0.18 * on + 0.10 * hov * (1.0 - on));
+        p.rect_filled(r.expand(3.0 + hov * 2.0), Rounding::same(13.0), glow);
+        // Body: frosted white or accent
+        let body = mix(Color32::from_rgb(40, 43, 56), ACCENT, on);
+        let alpha = egui::lerp(150.0..=235.0, on.max(hov * 0.3)) as u8;
+        p.rect_filled(r, round, Color32::from_rgba_unmultiplied(body.r(), body.g(), body.b(), alpha));
+        // Top sheen (upper half lighter)
+        let sheen = Rect::from_min_max(r.min + Vec2::new(1.0, 1.0), Pos2::new(r.max.x - 1.0, r.center().y));
+        p.rect_filled(sheen, Rounding { nw: 9.0, ne: 9.0, sw: 2.0, se: 2.0 }, Color32::from_white_alpha((7.0 + 9.0 * hov) as u8));
+        // Rim: bright top edge, soft border
+        p.rect_stroke(r, round, Stroke::new(1.0_f32, Color32::from_white_alpha((28.0 + 40.0 * hov + 30.0 * on) as u8)));
+        p.line_segment(
+            [Pos2::new(r.left() + 8.0, r.top() + 0.5), Pos2::new(r.right() - 8.0, r.top() + 0.5)],
+            Stroke::new(1.0_f32, Color32::from_white_alpha((60.0 + 60.0 * hov) as u8)),
+        );
+        let text_col = mix(TEXT_PRIMARY, Color32::WHITE, on.max(hov));
+        p.galley(r.center() - galley.size() / 2.0, galley, text_col);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+}
+
+fn glass(text: &str, kind: GlassKind) -> Glass {
+    Glass { text: text.to_owned(), kind }
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text.to_uppercase()).size(11.5).strong().color(TEXT_MUTED));
 }
 
-fn ghost_btn(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_owned()).size(13.0).color(TEXT_PRIMARY))
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .rounding(Rounding::same(8.0))
-        .min_size(Vec2::new(0.0, 32.0))
+fn ghost_btn(text: &str) -> Glass {
+    glass(text, GlassKind::Ghost)
 }
 
-fn primary_btn(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_owned()).size(13.5).strong().color(Color32::WHITE))
-        .fill(ACCENT)
-        .rounding(Rounding::same(8.0))
-        .min_size(Vec2::new(0.0, 34.0))
+fn primary_btn(text: &str) -> Glass {
+    glass(text, GlassKind::Primary)
 }
 
 /// iOS-style switch with an animated knob.
@@ -90,15 +179,8 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn chip(text: &str, active: bool) -> egui::Button<'static> {
-    egui::Button::new(
-        RichText::new(text.to_owned())
-            .size(13.0)
-            .color(if active { Color32::WHITE } else { TEXT_PRIMARY }),
-    )
-    .fill(if active { ACCENT } else { BG_KEY })
-    .stroke(Stroke::new(1.0_f32, if active { ACCENT } else { BORDER_SUBTLE }))
-    .rounding(Rounding::same(8.0))
+fn chip(text: &str, active: bool) -> Glass {
+    glass(text, GlassKind::Chip { active })
 }
 
 const SWATCHES: &[[u8; 3]] = &[
@@ -134,6 +216,13 @@ pub struct Zen65StudioApp {
     snap_step: usize,
     snap_wait_frames: u8,
     pending_apply: Option<std::time::Instant>,
+    /// HID usages of real keys currently held (only while this window has focus).
+    held_keys: std::collections::HashSet<u8>,
+    /// Modifier bits held: 0x01 Ctrl, 0x02 Shift, 0x04 Alt (left/right can't be told apart).
+    held_mods: u8,
+    shown_tab: MainTab,
+    tab_changed_at: f64,
+    ripples: Vec<(Pos2, f64)>,
 }
 
 impl Zen65StudioApp {
@@ -160,6 +249,11 @@ impl Zen65StudioApp {
             snap_step: 0,
             snap_wait_frames: 0,
             pending_apply: None,
+            held_keys: Default::default(),
+            held_mods: 0,
+            shown_tab: MainTab::Light,
+            tab_changed_at: 0.0,
+            ripples: Vec::new(),
         };
         app.reconnect_and_read();
         app
@@ -411,35 +505,39 @@ impl Zen65StudioApp {
 
         ui.add_space(12.0);
         // Segmented tab bar
-        egui::Frame::none()
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(4.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for (t, label) in [
-                        (MainTab::Light, "💡  Lighting"),
-                        (MainTab::Keys, "⌨  Keys & Layers"),
-                        (MainTab::Macro, "⏺  Macros"),
-                        (MainTab::Other, "⚙  Settings"),
-                    ] {
-                        let active = self.tab == t;
-                        let btn = egui::Button::new(
-                            RichText::new(label)
-                                .size(14.0)
-                                .color(if active { Color32::WHITE } else { TEXT_MUTED }),
-                        )
-                        .fill(if active { ACCENT } else { Color32::TRANSPARENT })
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(9.0));
-                        if ui.add_sized([150.0, 34.0], btn).clicked() {
-                            self.tab = t;
-                        }
-                    }
-                });
-            });
+        // Tab bar with a glass pill that slides to the active tab.
+        let tabs = [
+            (MainTab::Light, "💡  Lighting"),
+            (MainTab::Keys, "⌨  Keys & Layers"),
+            (MainTab::Macro, "⏺  Macros"),
+            (MainTab::Other, "⚙  Settings"),
+        ];
+        let (tw, th, pad) = (150.0, 36.0, 4.0);
+        let bar_size = Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0);
+        let (bar, _) = ui.allocate_exact_size(bar_size, egui::Sense::hover());
+        let p = ui.painter();
+        p.rect(bar, Rounding::same(14.0), Color32::from_rgba_unmultiplied(26, 28, 38, 190), Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
+        let idx = tabs.iter().position(|(t, _)| *t == self.tab).unwrap_or(0) as f32;
+        let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
+        let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
+        p.rect_filled(pill.expand(3.0), Rounding::same(13.0), ACCENT.gamma_multiply(0.22));
+        p.rect_filled(pill, Rounding::same(10.0), ACCENT);
+        p.rect_filled(
+            Rect::from_min_max(pill.min + Vec2::new(1.0, 1.0), Pos2::new(pill.max.x - 1.0, pill.center().y)),
+            Rounding { nw: 9.0, ne: 9.0, sw: 2.0, se: 2.0 },
+            Color32::from_white_alpha(30),
+        );
+        for (i, (t, label)) in tabs.iter().enumerate() {
+            let r = Rect::from_min_size(bar.min + Vec2::new(pad + i as f32 * tw, pad), Vec2::new(tw, th));
+            let resp = ui.interact(r, egui::Id::new(("tab", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let near = 1.0 - (x - i as f32).abs().min(1.0);
+            let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
+            let col = mix(mix(TEXT_MUTED, TEXT_PRIMARY, hov), Color32::WHITE, near);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, FontId::proportional(14.0), col);
+            if resp.clicked() {
+                self.tab = *t;
+            }
+        }
     }
 
     fn render_status_bar(&mut self, ctx: &egui::Context) {
@@ -531,19 +629,43 @@ impl Zen65StudioApp {
                 None
             };
 
-            let hover_t = ui.ctx().animate_bool(egui::Id::new(("zen_hover", k.slot)), resp.hovered());
-            let press = if resp.is_pointer_button_down_on() { 1.5 } else { 0.0 };
+            // Is the real key held? Match by what FN0 sends, so remapped keys still light the right cap.
+            let base = state.key_layers[0][k.slot];
+            let real_down = base[0] == 0x10
+                && ((base[1] == 0 && base[2] != 0 && self.held_keys.contains(&base[2]))
+                    || (base[2] == 0 && base[1] != 0 && (base[1] | base[1] >> 4) & self.held_mods != 0));
+            let ctx = ui.ctx().clone();
+            let hover_t = ctx.animate_bool(egui::Id::new(("zen_hover", k.slot)), resp.hovered());
+            let down_t = ctx.animate_bool_with_time(
+                egui::Id::new(("zen_down", k.slot)),
+                real_down || resp.is_pointer_button_down_on(),
+                0.07,
+            );
+            // Lift on hover, sink when pressed (pixels)
+            let depth = 6.0 - 4.0 * down_t + 1.0 * hover_t * (1.0 - down_t);
 
-            // Light bleeding from under the keycap
+            // Contact shadow under the cap, shorter when pressed
+            painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0 + depth * 0.4)), Rounding::same(8.0), Color32::from_black_alpha((70.0 + 30.0 * (1.0 - down_t)) as u8));
+
+            // Light bleeding from under the keycap (+ a flash while pressed)
             if let Some(g) = glow {
                 let a = if has_led { 0.9 } else { glow_alpha };
-                for (grow, alpha) in [(4.0, 0.10), (2.0, 0.22), (0.5, 0.45)] {
-                    painter.rect_filled(rect.expand(grow), Rounding::same(8.0), g.gamma_multiply(alpha * a));
+                for (grow, alpha) in [(5.0, 0.08), (2.5, 0.20), (0.5, 0.42)] {
+                    painter.rect_filled(rect.expand(grow + down_t * 2.0), Rounding::same(9.0), g.gamma_multiply((alpha + down_t * 0.15) * a));
                 }
             }
+            if down_t > 0.01 {
+                painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), ACCENT.gamma_multiply(0.25 * down_t));
+            }
 
-            // Keycap: darker skirt, lighter top face, thin highlight on the top edge
-            painter.rect_filled(rect, Rounding::same(7.0), KEY_SIDE);
+            // Keycap: skirt (dark at the bottom), sculpted top face, sheen, bright rim
+            let skirt = Rect::from_min_max(rect.min + Vec2::new(0.0, 6.0 - depth), rect.max);
+            painter.rect_filled(skirt, Rounding::same(7.0), KEY_SIDE);
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(skirt.left(), skirt.center().y), skirt.max),
+                Rounding { nw: 0.0, ne: 0.0, sw: 7.0, se: 7.0 },
+                Color32::from_black_alpha(60),
+            );
             let mut face_col = mix(KEY_FACE, KEY_FACE_HOVER, hover_t);
             if let Some(g) = glow {
                 face_col = mix(face_col, g, if has_led { 0.35 } else { 0.12 * glow_alpha });
@@ -551,14 +673,22 @@ impl Zen65StudioApp {
             if is_selected {
                 face_col = mix(face_col, ACCENT, 0.25);
             }
+            face_col = mix(face_col, mix(ACCENT, Color32::WHITE, 0.3), 0.35 * down_t);
+            let top = skirt.top();
             let face = Rect::from_min_max(
-                rect.min + Vec2::new(3.5, 2.0 + press),
-                rect.max - Vec2::new(3.5, 6.0 - press),
+                Pos2::new(rect.left() + 4.0, top + 1.5),
+                Pos2::new(rect.right() - 4.0, rect.bottom() - depth - 1.0),
             );
-            painter.rect_filled(face, Rounding::same(5.0), face_col);
+            painter.rect_filled(face, Rounding::same(6.0), face_col);
+            // Sheen on the upper half: makes the cap read as slightly concave/glossy
+            painter.rect_filled(
+                Rect::from_min_max(face.min + Vec2::new(1.0, 1.0), Pos2::new(face.max.x - 1.0, face.center().y)),
+                Rounding { nw: 5.0, ne: 5.0, sw: 1.0, se: 1.0 },
+                Color32::from_white_alpha((5.0 + 7.0 * hover_t) as u8),
+            );
             painter.line_segment(
-                [face.left_top() + Vec2::new(5.0, 1.0), face.right_top() + Vec2::new(-5.0, 1.0)],
-                Stroke::new(1.0_f32, mix(KEY_HIGHLIGHT, Color32::WHITE, hover_t * 0.2)),
+                [face.left_top() + Vec2::new(5.0, 0.5), face.right_top() + Vec2::new(-5.0, 0.5)],
+                Stroke::new(1.0_f32, mix(KEY_HIGHLIGHT, Color32::WHITE, 0.15 + hover_t * 0.25)),
             );
             if is_selected {
                 painter.rect_stroke(rect.expand(1.5), Rounding::same(8.0), Stroke::new(2.0_f32, ACCENT));
@@ -839,7 +969,7 @@ impl Zen65StudioApp {
                     KeySubTab::Keyboard => {
                         ui.horizontal_wrapped(|ui| {
                             for (label, code) in BASIC_KEYS {
-                                if ui.add_sized([68.0, 26.0], egui::Button::new(*label)).clicked() {
+                                if ui.add_sized([68.0, 26.0], ghost_btn(label)).clicked() {
                                     new_code = Some(*code);
                                 }
                             }
@@ -869,7 +999,7 @@ impl Zen65StudioApp {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             for (label, code) in BASIC_KEYS.iter().filter(|(_, c)| c[1] == 0 && c[2] != 0) {
-                                if ui.add_sized([62.0, 26.0], egui::Button::new(*label)).clicked() {
+                                if ui.add_sized([62.0, 26.0], ghost_btn(label)).clicked() {
                                     new_code = Some([0x10, self.combo_mods, code[2]]);
                                 }
                             }
@@ -878,7 +1008,7 @@ impl Zen65StudioApp {
                     KeySubTab::Media => {
                         ui.horizontal_wrapped(|ui| {
                             for (label, code) in MEDIA_KEYS {
-                                if ui.add_sized([96.0, 28.0], egui::Button::new(*label)).clicked() {
+                                if ui.add_sized([96.0, 28.0], ghost_btn(label)).clicked() {
                                     new_code = Some(*code);
                                 }
                             }
@@ -887,7 +1017,7 @@ impl Zen65StudioApp {
                     KeySubTab::Mouse => {
                         ui.horizontal_wrapped(|ui| {
                             for (label, code) in MOUSE_KEYS {
-                                if ui.add_sized([110.0, 28.0], egui::Button::new(*label)).clicked() {
+                                if ui.add_sized([110.0, 28.0], ghost_btn(label)).clicked() {
                                     new_code = Some(*code);
                                 }
                             }
@@ -896,7 +1026,7 @@ impl Zen65StudioApp {
                     KeySubTab::Function => {
                         ui.horizontal_wrapped(|ui| {
                             for (label, code) in FUNCTION_KEYS {
-                                if ui.add_sized([92.0, 28.0], egui::Button::new(*label)).clicked() {
+                                if ui.add_sized([92.0, 28.0], ghost_btn(label)).clicked() {
                                     new_code = Some(*code);
                                 }
                             }
@@ -910,7 +1040,7 @@ impl Zen65StudioApp {
                             ui.horizontal_wrapped(|ui| {
                                 for i in 0..count {
                                     if ui
-                                        .add_sized([90.0, 28.0], egui::Button::new(format!("Macro M{i}")))
+                                        .add_sized([90.0, 28.0], ghost_btn(&format!("Macro M{i}")))
                                         .clicked()
                                     {
                                         new_code = Some([0x60, 0x00, i as u8]);
@@ -1203,10 +1333,81 @@ impl eframe::App for Zen65StudioApp {
             self.tab = if self.tab == MainTab::Log { MainTab::Light } else { MainTab::Log };
         }
 
+        let now = ctx.input(|i| i.time);
+
+        // Real key presses → animate on-screen caps. Only while no text field is being edited.
+        // We also swallow those key events so Space/Enter can't "click" a focused button
+        // (that would send a write to the keyboard by accident).
+        if !ctx.wants_keyboard_input() {
+            ctx.input_mut(|i| {
+                for ev in &i.events {
+                    if let egui::Event::Key { key, physical_key, pressed, .. } = ev {
+                        if let Some(u) = hid_usage(physical_key.unwrap_or(*key)) {
+                            if *pressed {
+                                self.held_keys.insert(u);
+                            } else {
+                                self.held_keys.remove(&u);
+                            }
+                        }
+                    }
+                }
+                let m = i.modifiers;
+                self.held_mods = (m.ctrl as u8) | (m.shift as u8) << 1 | (m.alt as u8) << 2;
+                i.events.retain(|e| !matches!(e, egui::Event::Key { .. }));
+            });
+        }
+        if ctx.input(|i| !i.focused) {
+            self.held_keys.clear();
+            self.held_mods = 0;
+        }
+
+        // Click ripple
+        if let Some(pos) = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
+            self.ripples.push((pos, now));
+        }
+        self.ripples.retain(|(_, t)| now - t < 0.45);
+        if !self.ripples.is_empty() {
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("ripples")));
+            for (pos, t) in &self.ripples {
+                let k = ((now - t) / 0.45) as f32;
+                let ease = 1.0 - (1.0 - k).powi(3);
+                p.circle_stroke(*pos, 4.0 + 26.0 * ease, Stroke::new(2.0_f32 * (1.0 - k), ACCENT.gamma_multiply(0.8 * (1.0 - k))));
+                p.circle_filled(*pos, 3.0 + 14.0 * ease, Color32::from_white_alpha((40.0 * (1.0 - k)) as u8));
+            }
+            ctx.request_repaint();
+        }
+
+        // Tab transition timing
+        if self.tab != self.shown_tab {
+            self.shown_tab = self.tab;
+            self.tab_changed_at = now;
+        }
+        let tt = (((now - self.tab_changed_at) / 0.25) as f32).clamp(0.0, 1.0);
+        // Snapshot mode captures a few frames after switching, so skip the fade there.
+        let tab_ease = if self.snap_dir.is_some() { 1.0 } else { 1.0 - (1.0 - tt).powi(3) };
+        if tt < 1.0 {
+            ctx.request_repaint();
+        }
+
         self.render_status_bar(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_APP).inner_margin(20.0))
             .show(ctx, |ui| {
+                // Soft colour blobs behind the glass panels
+                let r = ui.max_rect().expand(20.0);
+                let bg = ui.painter();
+                for (c, center, rad) in [
+                    (ACCENT, r.left_top() + Vec2::new(r.width() * 0.15, 90.0), 260.0),
+                    (CUSTOM_VIOLET, r.right_top() + Vec2::new(-r.width() * 0.12, r.height() * 0.45), 300.0),
+                    (Color32::from_rgb(40, 140, 255), r.left_bottom() + Vec2::new(r.width() * 0.45, -40.0), 280.0),
+                ] {
+                    // Many faint layers = smooth radial falloff without visible rings
+                    for s in 0..40 {
+                        let f = s as f32 / 40.0;
+                        bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(0.0035));
+                    }
+                }
+
                 self.render_header(ui);
                 ui.add_space(14.0);
                 if self.state.is_none() {
@@ -1222,12 +1423,17 @@ impl eframe::App for Zen65StudioApp {
                     });
                     return;
                 }
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                    MainTab::Light => self.render_light_tab(ui),
-                    MainTab::Keys => self.render_keys_tab(ui),
-                    MainTab::Macro => self.render_macro_tab(ui),
-                    MainTab::Other => self.render_other_tab(ui),
-                    MainTab::Log => self.render_log_tab(ui),
+                // Fade + slide-up the new tab's content
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_opacity(tab_ease);
+                    ui.add_space(14.0 * (1.0 - tab_ease));
+                    match self.tab {
+                        MainTab::Light => self.render_light_tab(ui),
+                        MainTab::Keys => self.render_keys_tab(ui),
+                        MainTab::Macro => self.render_macro_tab(ui),
+                        MainTab::Other => self.render_other_tab(ui),
+                        MainTab::Log => self.render_log_tab(ui),
+                    }
                 });
             });
     }
