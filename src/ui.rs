@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Rounding, Stroke
 
 use crate::hid_client::{DeviceState, Zen65Client};
 use crate::fx::{fit_text, vgrad, Starfield};
-use crate::layout::{format_keycode, BASIC_KEYS, LED_MODES, MOUSE_KEYS, ZEN65_KEYS};
+use crate::layout::{describe, format_keycode, BASIC_KEYS, LED_MODES, MOUSE_KEYS, ZEN65_KEYS};
 use crate::picker;
 use crate::theme::{self, t};
 use crate::protocol::{KeyboardBackup, MacroAction, MacroItem, LED_COUNT, MATRIX_SLOTS};
@@ -334,6 +334,9 @@ pub struct Zen65StudioApp {
     snap_step: usize,
     snap_wait_frames: u8,
     pending_apply: Option<std::time::Instant>,
+    /// Last time we wrote settings / polled them (keyboard-side changes sync back into the app)
+    last_write: std::time::Instant,
+    last_sync: std::time::Instant,
     /// HID usages of real keys currently held (only while this window has focus).
     held_keys: std::collections::HashSet<u8>,
     /// Modifier bits held: 0x01 Ctrl, 0x02 Shift, 0x04 Alt (left/right can't be told apart).
@@ -405,6 +408,8 @@ impl Zen65StudioApp {
             snap_step: 0,
             snap_wait_frames: 0,
             pending_apply: None,
+            last_write: std::time::Instant::now(),
+            last_sync: std::time::Instant::now(),
             held_keys: Default::default(),
             held_mods: 0,
             shown_tab: MainTab::Light,
@@ -538,6 +543,7 @@ impl Zen65StudioApp {
             self.set_err("Keyboard not connected.");
             return;
         };
+        self.last_write = std::time::Instant::now();
         match client.write_function(&state.function) {
             Ok(()) => self.set_ok("Applied settings to keyboard."),
             Err(e) => self.set_err(format!("WriteFunction failed: {e}")),
@@ -923,7 +929,10 @@ impl Zen65StudioApp {
                 let fn_label = format_keycode(fn_code);
                 if fn_code != cur_code && fn_label != "—" && fn_label != top_label {
                     fit_text(&painter, face.right_bottom() - Vec2::new(4.0, 2.0), egui::Align2::RIGHT_BOTTOM, &fn_label, fw - 4.0, 8.5, 6.5, t().muted);
-                    fn_tip = Some(format!("Fn + {top_label} → {fn_label}"));
+                    fn_tip = Some(match describe(&fn_label) {
+                        Some(d) => format!("Fn + {top_label}: {d}"),
+                        None => format!("Fn + {top_label}: {fn_label}"),
+                    });
                 }
             }
             let resp = match fn_tip {
@@ -1557,6 +1566,26 @@ impl eframe::App for Zen65StudioApp {
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
             }
         }
+        // Keyboard-side changes (Fn + key: effect, brightness, speed, Win lock…) aren't pushed to us,
+        // so re-read the 64-byte settings block about once a second (read-only, same read as on startup).
+        // ponytail: polling; switch to device notifications if the firmware ever sends them.
+        if self.snap_dir.is_none()
+            && self.pending_apply.is_none()
+            && self.last_sync.elapsed() >= std::time::Duration::from_millis(1000)
+            && self.last_write.elapsed() >= std::time::Duration::from_millis(1500)
+            && !ctx.input(|i| i.pointer.any_down())
+        {
+            self.last_sync = std::time::Instant::now();
+            if let (Some(client), Some(state)) = (self.client.as_mut(), self.state.as_mut()) {
+                if let Ok(f) = client.read_function() {
+                    if f != state.function {
+                        state.function = f;
+                        self.set_ok("Updated from the keyboard.");
+                    }
+                }
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
         // ponytail: packet log is a dev tool, hidden behind F12 instead of a tab.
         if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
             self.tab = if self.tab == MainTab::Log { MainTab::Light } else { MainTab::Log };

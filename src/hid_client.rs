@@ -225,6 +225,11 @@ impl Zen65Client {
         })
     }
 
+    /// Read only the settings block (lighting zones, Win lock, NKRO…): cheap enough to poll.
+    pub fn read_function(&mut self) -> Result<FunctionConfig, String> {
+        FunctionConfig::from_bytes(&self.read_block(Opcode::ReadFunction, 64)?)
+    }
+
     pub fn write_function(&mut self, cfg: &FunctionConfig) -> Result<(), String> {
         let bytes = cfg.to_bytes();
         self.write_block(Opcode::WriteFunction, &bytes)

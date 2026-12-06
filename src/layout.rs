@@ -239,3 +239,43 @@ pub fn format_keycode(code: [u8; 3]) -> String {
     }
     format!("{:02X}{:02X}{:02X}", code[0], code[1], code[2])
 }
+
+/// Plain-English meaning of a key, for tooltips (Fn guide). None = the name already says it.
+pub fn describe(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "FN 0" | "FN 1" | "FN 2" | "FN 3" => "Hold to use this layer",
+        "BL TOG" => "Turn the key backlight on / off",
+        "BL MOD" => "Next lighting effect",
+        "BL VAI" => "Backlight brighter",
+        "BL VAD" => "Backlight dimmer",
+        "BL SPI" => "Lighting effect faster",
+        "BL SPD" => "Lighting effect slower",
+        "BL HUI" => "Change backlight colour (next hue)",
+        "BLE 1" => "Connect to Bluetooth device 1",
+        "BLE 2" => "Connect to Bluetooth device 2",
+        "BLE 3" => "Connect to Bluetooth device 3",
+        "2.4G" => "Switch to 2.4 GHz wireless (USB receiver)",
+        "USB" => "Switch to wired USB mode",
+        "Batt" => "Check the battery level",
+        "6K/NKRO" => "Toggle 6-key / full N-key rollover",
+        "WIN Mode" => "Use the Windows layout",
+        "MAC Mode" => "Use the macOS layout (Win and Alt swap)",
+        "Win Lock" => "Lock / unlock the Windows key (handy in games)",
+        "WASD Swap" => "Swap WASD with the arrow keys (press again to undo)",
+        "Play/Pause" => "Play / pause music or video",
+        "Prev Track" => "Previous track",
+        "Next Track" => "Next track",
+        "Stop" => "Stop playback",
+        "Vol +" => "Volume up",
+        "Vol -" => "Volume down",
+        "Mute" => "Mute / unmute sound",
+        "Bright +" => "Screen brighter",
+        "Bright -" => "Screen dimmer",
+        "Media" => "Open the media player",
+        "Calc" => "Open Calculator",
+        "Mail" => "Open the mail app",
+        "Browser" => "Open the web browser",
+        "Search" => "Open search",
+        _ => return None,
+    })
+}
