@@ -1201,8 +1201,6 @@ impl Zen65StudioApp {
         });
         ui.add_space(8.0);
 
-        // Only the picker scrolls; the keyboard and toolbars above stay put.
-        egui::ScrollArea::vertical().id_salt("picker_scroll").auto_shrink([false, false]).show(ui, |ui| {
         card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let q = q.as_str();
@@ -1245,7 +1243,6 @@ impl Zen65StudioApp {
                     }
                 }
             }
-        });
         });
 
         if reset_layer {
@@ -1654,19 +1651,12 @@ impl eframe::App for Zen65StudioApp {
                     return;
                 }
                 // Fade + slide-up the new tab's content
-                if self.tab == MainTab::Keys {
-                    // Keys tab scrolls its picker only (see render_keys_tab)
-                    ui.set_opacity(tab_ease);
-                    ui.add_space(14.0 * (1.0 - tab_ease));
-                    self.render_keys_tab(ui);
-                    return;
-                }
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_opacity(tab_ease);
                     ui.add_space(14.0 * (1.0 - tab_ease));
                     match self.tab {
                         MainTab::Light => self.render_light_tab(ui),
-                        MainTab::Keys => {}
+                        MainTab::Keys => self.render_keys_tab(ui),
                         MainTab::Macro => self.render_macro_tab(ui),
                         MainTab::Other => self.render_other_tab(ui),
                         MainTab::Log => self.render_log_tab(ui),
