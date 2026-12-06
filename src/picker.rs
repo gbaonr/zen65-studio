@@ -219,6 +219,10 @@ pub fn count_matches(sections: &[Section], q: &str) -> usize {
 }
 
 /// Draw one picker keycap. `lit` = matches search; `current` = this is what the key does now.
+fn mix_text(hov: f32) -> Color32 {
+    t().text.lerp_to_gamma(t().btn_text_hover, hov)
+}
+
 fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, current: bool, enabled: bool) -> egui::Response {
     let sense = if lit && enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let resp = ui.interact(rect, id, sense);
@@ -229,15 +233,23 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     let alpha = 0.22 + 0.78 * vis;
     let p = ui.painter();
 
-    let flat = t().flat;
-    let depth = if flat { 2.0 - 1.5 * down } else { 5.0 - 3.5 * down + hov * (1.0 - down) };
-    if !flat {
-        p.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), Rounding::same(7.0), Color32::from_black_alpha((80.0 * alpha) as u8));
+    if t().mist {
+        // Line-art cap: cream outline on fog; the current one is filled moon-cream with dark text
+        let r = rect.shrink(1.0).translate(Vec2::new(0.0, 1.0 * down));
+        let round = Rounding::same(10.0);
+        let fill = if current { t().pick_face_cur } else { t().pick_face.lerp_to_gamma(t().pick_face_hover, hov) };
+        p.rect(r, round, fill.gamma_multiply(alpha), Stroke::new(1.0_f32, t().accent.gamma_multiply((0.28 + 0.5 * hov) * alpha)));
+        let size = if label.chars().count() <= 2 { 15.0 } else if label.chars().count() > 8 { 11.0 } else { 12.5 };
+        let col = if current { t().act_text } else { mix_text(hov) };
+        crate::fx::fit_text(p, r.center(), egui::Align2::CENTER_CENTER, label, r.width() - 8.0, size, 8.0, col.gamma_multiply(alpha));
+        return if lit && enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     }
-    if current && !flat {
+    let depth = 5.0 - 3.5 * down + hov * (1.0 - down);
+    p.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), Rounding::same(7.0), Color32::from_black_alpha((80.0 * alpha) as u8));
+    if current {
         p.rect_filled(rect.expand(3.0), Rounding::same(9.0), t().accent.gamma_multiply(0.25));
     }
-    if hov > 0.01 && !flat {
+    if hov > 0.01 {
         p.rect_filled(rect.expand(2.0 + 2.0 * hov), Rounding::same(9.0), t().accent.gamma_multiply(0.18 * hov));
     }
     let skirt = Rect::from_min_max(rect.min + Vec2::new(0.0, 5.0 - depth), rect.max);
@@ -246,14 +258,12 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     let face_col = base.lerp_to_gamma(t().pick_face_hover, hov * 0.8).gamma_multiply(alpha);
     let face = Rect::from_min_max(Pos2::new(rect.left() + 3.5, skirt.top() + 1.5), Pos2::new(rect.right() - 3.5, rect.bottom() - depth - 1.0));
     p.rect_filled(face, Rounding::same(6.0), face_col);
-    if !flat {
-        vgrad(
-            p,
-            Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
-            Color32::from_white_alpha((10.0 * alpha) as u8),
-            Color32::TRANSPARENT,
-        );
-    }
+    vgrad(
+        p,
+        Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
+        Color32::from_white_alpha((10.0 * alpha) as u8),
+        Color32::TRANSPARENT,
+    );
     if current {
         p.rect_stroke(rect.expand(1.0), Rounding::same(8.0), Stroke::new(1.5_f32, t().accent));
     }
@@ -378,9 +388,15 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
     let p = ui.painter().clone();
 
     // Body: shadow, base, glossy top
-    let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 8.0)).collect();
-    p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(110), Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(body.clone(), t().key_side, Stroke::new(1.0_f32, Color32::from_white_alpha(30))));
+    let mist = t().mist;
+    if mist {
+        // Line-art: just a cream outline on fog
+        p.add(egui::Shape::convex_polygon(body.clone(), t().pick_face, Stroke::new(1.2_f32, t().accent.gamma_multiply(0.6))));
+    } else {
+        let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 8.0)).collect();
+        p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(110), Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(body.clone(), t().key_side, Stroke::new(1.0_f32, Color32::from_white_alpha(30))));
+    }
 
     let split = bounds.top() + h * 0.43;
     let mid_gap = 3.0;
@@ -413,7 +429,7 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
         // Label sits outside the body, joined by a leader line; both label and button are clickable
         let lx = if side < 0.0 { bounds.left() - 70.0 } else { bounds.right() + 70.0 };
         let ly = anchor.y;
-        let galley = p.layout_no_wrap(display.to_owned(), FontId::proportional(13.0), t().text);
+        let galley = p.layout_no_wrap(display.to_owned(), FontId::proportional(13.0), Color32::PLACEHOLDER);
         let lrect = if side == 0.0 {
             // above the mouse
             Rect::from_center_size(Pos2::new(c.x, bounds.top() - 34.0), Vec2::new(galley.size().x + 20.0, 26.0))
@@ -432,7 +448,7 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
 
         let base = if cur { t().mouse_cur } else { t().pick_face };
         let fill = base.lerp_to_gamma(t().pick_face_hover, hov * 0.8).gamma_multiply(vis);
-        let edge = if cur { t().accent } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
+        let edge = if cur { t().accent } else if mist { t().accent.gamma_multiply(0.35 + 0.45 * hov) } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
         match shape {
             Part::Poly(pts) if pts.len() > 2 => {
                 p.add(egui::Shape::convex_polygon(pts, fill, Stroke::new(1.0_f32, edge.gamma_multiply(vis))));
@@ -448,11 +464,12 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
         p.circle_filled(anchor, 2.5, (if cur || hovered { t().accent } else { t().text }).gamma_multiply(vis));
         p.rect(
             lrect,
-            Rounding::same(8.0),
-            t().card_fill.lerp_to_gamma(t().mouse_cur, if cur { 0.6 } else { 0.0 }).gamma_multiply(vis),
+            Rounding::same(if mist { 13.0 } else { 8.0 }),
+            if mist && cur { t().mouse_cur.gamma_multiply(vis) } else { t().card_fill.lerp_to_gamma(t().mouse_cur, if cur { 0.6 } else { 0.0 }).gamma_multiply(vis) },
             Stroke::new(1.0_f32, edge.gamma_multiply(vis)),
         );
-        p.galley(lrect.center() - galley.size() / 2.0, galley, t().text.gamma_multiply(vis));
+        let lab = if mist && cur { t().act_text } else { t().text };
+        p.galley(lrect.center() - galley.size() / 2.0, galley, lab.gamma_multiply(vis));
         if lit && (r1.clicked() || r2.clicked()) {
             picked = Some(pk.code);
         }
@@ -465,6 +482,6 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
         let y = wheel.top() + 8.0 + k as f32 * 6.0;
         p.line_segment([Pos2::new(wheel.left() + 4.0, y), Pos2::new(wheel.right() - 4.0, y)], Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
     }
-    vgrad(&p, Rect::from_min_max(Pos2::new(c.x - 40.0, bounds.top() + 6.0), Pos2::new(c.x + 40.0, bounds.top() + 60.0)), Color32::from_white_alpha(12), Color32::TRANSPARENT);
+    if !mist { vgrad(&p, Rect::from_min_max(Pos2::new(c.x - 40.0, bounds.top() + 6.0), Pos2::new(c.x + 40.0, bounds.top() + 60.0)), Color32::from_white_alpha(12), Color32::TRANSPARENT); }
     picked
 }

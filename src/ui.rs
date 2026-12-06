@@ -38,9 +38,9 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Frosted-glass card: translucent fill so the background glow shows through.
 fn card() -> egui::Frame {
-    if t().flat {
-        // Flat: surfaces separate by lightness only
-        return egui::Frame::none().fill(t().card_fill).rounding(Rounding::same(12.0)).inner_margin(16.0);
+    if t().mist {
+        // Fog pane: translucent, large radius, cream hairline, no shadow
+        return egui::Frame::none().fill(t().card_fill).stroke(Stroke::new(1.0_f32, t().card_stroke)).rounding(Rounding::same(20.0)).inner_margin(18.0);
     }
     egui::Frame::none()
         .fill(t().card_fill)
@@ -91,7 +91,8 @@ struct Glass {
 impl egui::Widget for Glass {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let font = FontId::new(13.5, egui::FontFamily::Name("strong".into()));
-        let galley = ui.painter().layout_no_wrap(self.text.clone(), font, Color32::WHITE);
+        // Ember keeps its white labels; Moon Haze tints them (dark on the cream pill)
+        let galley = ui.painter().layout_no_wrap(self.text.clone(), font, if t().mist { Color32::PLACEHOLDER } else { Color32::WHITE });
         let want = galley.size() + Vec2::new(28.0, 14.0);
         let mut size = Vec2::new(want.x.max(ui.spacing().interact_size.x), want.y.max(32.0));
         // Respect ui.add_sized(): it gives a justified layout with the requested size.
@@ -128,15 +129,17 @@ impl egui::Widget for Glass {
 fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
     use egui::epaint::Shadow;
     let round = Rounding::same(radius);
-    if t().flat {
-        // Matte: idle -> hover is a lightness step; active gets a lighter body and a cream underline
-        let body = mix(mix(t().glass_top, t().glass_bot, hov), t().act_top, on);
-        p.rect_filled(r, Rounding::same(radius.min(8.0)), body);
+    if t().mist {
+        // Misty pill: translucent fog + hairline cream border; active = filled moon-cream with a soft halo
+        let rr = if r.height() <= 44.0 { r.height() / 2.0 } else { 18.0 };
+        let round = Rounding::same(rr);
         if on > 0.01 {
-            let w = (r.width() * 0.32).clamp(12.0, 36.0) * on;
-            let y = r.bottom() - 3.5;
-            p.line_segment([Pos2::new(r.center().x - w / 2.0, y), Pos2::new(r.center().x + w / 2.0, y)], Stroke::new(2.0_f32, t().act_border.gamma_multiply(on)));
+            p.add(Shadow { offset: Vec2::ZERO, blur: 18.0, spread: 0.0, color: t().accent.gamma_multiply(0.16 * on) }.as_shape(r, round));
         }
+        let fog = t().glass_top.lerp_to_gamma(t().glass_bot, hov);
+        crate::fx::rounded_vgrad(p, r, round, fog.lerp_to_gamma(t().act_top, on), fog.lerp_to_gamma(t().act_bot, on));
+        let edge = Color32::from_rgba_unmultiplied(225, 216, 199, (46.0 + 70.0 * hov) as u8);
+        p.rect_stroke(r, round, Stroke::new(1.0_f32, edge.gamma_multiply(1.0 - on)));
         return;
     }
     p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
@@ -222,8 +225,10 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
         p.multiply_opacity(e);
 
         paint_glass(&p, rect, 11.0, 0.0, hov.max(on * 0.6));
-        if on > 0.01 && t().flat {
-            p.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
+        if on > 0.01 && t().mist {
+            // Selected: a cream outline and a faint moonlight wash, no spark
+            p.add(egui::epaint::Shadow { offset: Vec2::ZERO, blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(0.12 * on) }.as_shape(rect, Rounding::same(18.0)));
+            p.rect_stroke(rect, Rounding::same(18.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
         } else if on > 0.01 {
             p.add(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: t().accent.gamma_multiply(0.35 * on) }.as_shape(rect, Rounding::same(11.0)));
             p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
@@ -254,7 +259,8 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
             p.circle_filled(pos, 5.0, col.gamma_multiply(0.22));
             p.circle_filled(pos, 2.6, col);
         }
-        let text_col = mix(t().text, t().act_text, on.max(hov));
+        let hi = if t().mist { t().btn_text_hover } else { t().act_text };
+        let text_col = mix(t().text, hi, on.max(hov));
         fit_text(&p, Pos2::new(rect.center().x, rect.bottom() - 15.0), egui::Align2::CENTER_CENTER, name, rect.width() - 14.0, 12.5, 9.0, text_col);
 
         let hint = if *m == 0xFD { "Mode 22: paint each key yourself".to_owned() } else { format!("Mode {}", m + 1) };
@@ -291,9 +297,15 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let k = ui.ctx().animate_bool(resp.id, *on);
     let p = ui.painter();
-    p.rect_filled(rect, Rounding::same(11.0), mix(t().bg_key_hover, t().accent, k));
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, k);
-    p.circle_filled(Pos2::new(x, rect.center().y), 8.0, mix(Color32::WHITE, t().on_accent, k));
+    if t().mist {
+        // Outline track that fills with moon-cream; the knob turns dark on top of it
+        p.rect(rect, Rounding::same(11.0), t().accent.gamma_multiply(k), Stroke::new(1.0_f32, t().accent.gamma_multiply(0.45 + 0.55 * k)));
+        p.circle_filled(Pos2::new(x, rect.center().y), 7.0, mix(t().muted, t().on_accent, k));
+    } else {
+        p.rect_filled(rect, Rounding::same(11.0), mix(t().bg_key_hover, t().accent, k));
+        p.circle_filled(Pos2::new(x, rect.center().y), 8.0, mix(Color32::WHITE, t().on_accent, k));
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -451,12 +463,17 @@ impl Zen65StudioApp {
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            w.rounding = Rounding::same(8.0);
+            w.rounding = Rounding::same(if t().mist { 14.0 } else { 8.0 });
             w.expansion = 0.0;
         }
         visuals.slider_trailing_fill = true;
-        visuals.window_rounding = Rounding::same(12.0);
-        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        visuals.window_rounding = Rounding::same(if t().mist { 16.0 } else { 12.0 });
+        // Text on a selected (accent) fill: dark on Moon Haze's cream, white on Ember
+        let on_sel = if t().mist { t().on_accent } else { Color32::WHITE };
+        visuals.selection.stroke = Stroke::new(1.0_f32, on_sel);
+        if t().mist {
+            visuals.menu_rounding = Rounding::same(14.0);
+        }
         ctx.set_visuals(visuals);
     }
 
@@ -684,7 +701,7 @@ impl Zen65StudioApp {
                         if resp.hovered() {
                             p.rect_filled(r, Rounding::same(6.0), t().bg_key_hover);
                         }
-                        let col = if resp.hovered() { t().act_text } else { t().text };
+                        let col = if resp.hovered() { t().btn_text_hover } else { t().text };
                         p.text(r.left_center() + Vec2::new(8.0, 0.0), egui::Align2::LEFT_CENTER, icon, FontId::proportional(13.0), t().muted);
                         p.text(r.left_center() + Vec2::new(28.0, 0.0), egui::Align2::LEFT_CENTER, text, FontId::proportional(13.0), col);
                         resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
@@ -714,7 +731,8 @@ impl Zen65StudioApp {
                 let (tw, th, pad) = (138.0, 36.0, 4.0);
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0), egui::Sense::hover());
                 let p = ui.painter();
-                p.rect(bar, Rounding::same(14.0), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
+                let bar_r = if t().mist { bar.height() / 2.0 } else { 14.0 };
+                p.rect(bar, Rounding::same(bar_r), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
                 let idx = tabs.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0) as f32;
                 let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
                 let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
@@ -775,12 +793,16 @@ impl Zen65StudioApp {
         let outer_rect = Rect::from_center_size(row.center(), Vec2::new(unit * 16.0 + pad * 2.0, total_h));
         let painter = ui.painter_at(outer_rect.expand(4.0));
         // Case: drop shadow, body, inner plate
-        let flat = t().flat;
-        if !flat {
+        let mist = t().mist;
+        if mist {
+            // A misty slab: fog pane, cream hairline, darker water inside
+            painter.rect(outer_rect, Rounding::same(24.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
+            painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(16.0), t().plate_inner);
+        } else {
             painter.rect_filled(outer_rect.translate(Vec2::new(0.0, 4.0)), Rounding::same(16.0), Color32::from_black_alpha(90));
+            painter.rect(outer_rect, Rounding::same(16.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
+            painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(10.0), t().plate_inner);
         }
-        painter.rect(outer_rect, Rounding::same(16.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
-        painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(10.0), t().plate_inner);
 
         // Underglow preview (lighting tab only): approximates the zone colour, not the exact animation.
         let zone = state.function.zones[self.selected_zone];
@@ -840,11 +862,17 @@ impl Zen65StudioApp {
                 real_down || resp.is_pointer_button_down_on(),
                 0.07,
             );
-            // Lift on hover, sink when pressed (pixels). Flat caps only sink 1px.
-            let depth = if flat { 2.0 - 1.5 * down_t } else { 6.0 - 4.0 * down_t + 1.0 * hover_t * (1.0 - down_t) };
+            // Lift on hover, sink when pressed (pixels)
+            let depth = 6.0 - 4.0 * down_t + 1.0 * hover_t * (1.0 - down_t);
+            let kr = if mist { 11.0 } else { 8.0 };
 
             // Contact shadow under the cap, shorter when pressed
-            if !flat { painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0 + depth * 0.4)), Rounding::same(8.0), Color32::from_black_alpha((70.0 + 30.0 * (1.0 - down_t)) as u8)); }
+            if mist {
+                let sh = egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0 - 2.5 * down_t), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(80) };
+                painter.add(sh.as_shape(rect, Rounding::same(kr)));
+            } else {
+                painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0 + depth * 0.4)), Rounding::same(8.0), Color32::from_black_alpha((70.0 + 30.0 * (1.0 - down_t)) as u8));
+            }
 
             // Light bleeding from under the keycap (+ a flash while pressed)
             if let Some(g) = glow {
@@ -853,18 +881,26 @@ impl Zen65StudioApp {
                     painter.rect_filled(rect.expand(grow + down_t * 2.0), Rounding::same(9.0), g.gamma_multiply((alpha + down_t * 0.15) * a));
                 }
             }
-            if down_t > 0.01 && !flat {
-                painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), t().accent.gamma_multiply(0.25 * down_t));
+            if down_t > 0.01 {
+                if mist {
+                    // Cream halo, like moonlight caught on the pebble
+                    let halo = egui::epaint::Shadow { offset: Vec2::ZERO, blur: 18.0, spread: 1.0, color: t().accent.gamma_multiply(0.45 * down_t) };
+                    painter.add(halo.as_shape(rect, Rounding::same(kr)));
+                } else {
+                    painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), t().accent.gamma_multiply(0.25 * down_t));
+                }
             }
 
             // Keycap: skirt (dark at the bottom), sculpted top face, sheen, bright rim
             let skirt = Rect::from_min_max(rect.min + Vec2::new(0.0, 6.0 - depth), rect.max);
-            painter.rect_filled(skirt, Rounding::same(7.0), t().key_side);
-            if !flat { painter.rect_filled(
-                Rect::from_min_max(Pos2::new(skirt.left(), skirt.center().y), skirt.max),
-                Rounding { nw: 0.0, ne: 0.0, sw: 7.0, se: 7.0 },
-                Color32::from_black_alpha(60),
-            ); }
+            if !mist {
+                painter.rect_filled(skirt, Rounding::same(7.0), t().key_side);
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(skirt.left(), skirt.center().y), skirt.max),
+                    Rounding { nw: 0.0, ne: 0.0, sw: 7.0, se: 7.0 },
+                    Color32::from_black_alpha(60),
+                );
+            }
             let mut face_col = mix(t().key_face, t().key_face_hover, hover_t);
             if let Some(g) = glow {
                 face_col = mix(face_col, g, if has_led { 0.35 } else { 0.12 * glow_alpha });
@@ -878,13 +914,24 @@ impl Zen65StudioApp {
             }
             face_col = mix(face_col, mix(t().accent, Color32::WHITE, 0.3), 0.35 * down_t);
             let top = skirt.top();
-            let face = Rect::from_min_max(
-                Pos2::new(rect.left() + 4.0, top + 1.5),
-                Pos2::new(rect.right() - 4.0, rect.bottom() - depth - 1.0),
-            );
-            painter.rect_filled(face, Rounding::same(6.0), face_col);
+            let face = if mist {
+                // Pebble: one soft rounded stone, lit from above (lighter top, darker base)
+                let face = rect.translate(Vec2::new(0.0, 1.5 * down_t - 1.0 * hover_t * (1.0 - down_t)));
+                let lit_top = mix(face_col, t().accent, 0.10 + 0.08 * hover_t);
+                let base = mix(face_col, t().key_side, 0.35);
+                crate::fx::rounded_vgrad(&painter, face, Rounding::same(kr), lit_top, base);
+                painter.rect_stroke(face, Rounding::same(kr), Stroke::new(1.0_f32, t().accent.gamma_multiply(0.10 + 0.12 * hover_t)));
+                face.shrink(2.0)
+            } else {
+                let face = Rect::from_min_max(
+                    Pos2::new(rect.left() + 4.0, top + 1.5),
+                    Pos2::new(rect.right() - 4.0, rect.bottom() - depth - 1.0),
+                );
+                painter.rect_filled(face, Rounding::same(6.0), face_col);
+                face
+            };
             // Sheen on the upper half: makes the cap read as slightly concave/glossy
-            if !flat { vgrad(
+            if !mist { vgrad(
                 &painter,
                 Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
                 Color32::from_white_alpha((9.0 + 8.0 * hover_t) as u8),
@@ -895,9 +942,9 @@ impl Zen65StudioApp {
                 Stroke::new(1.0_f32, mix(t().key_highlight, Color32::WHITE, 0.15 + hover_t * 0.25)),
             ); }
             if is_selected {
-                painter.rect_stroke(rect.expand(1.5), Rounding::same(8.0), Stroke::new(2.0_f32, t().accent));
+                painter.rect_stroke(rect.expand(1.5), Rounding::same(kr + 1.0), Stroke::new(2.0_f32, t().accent));
             } else if is_custom_key {
-                painter.rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.2_f32, t().violet));
+                painter.rect_stroke(rect, Rounding::same(kr - 1.0), Stroke::new(1.2_f32, t().violet));
             }
 
             let top_label = k.label;
@@ -1451,7 +1498,12 @@ impl Zen65StudioApp {
                         }
                     }
                 });
-                row(ui, "Starfield background", "Falling stars behind the app; click to send a shockwave", |ui| {
+                let (anim, anim_tip) = if t().mist {
+                    ("Drifting mist", "Mist drifts across the lake and the moon shimmers on the water")
+                } else {
+                    ("Starfield background", "Falling stars behind the app; click to send a shockwave")
+                };
+                row(ui, anim, anim_tip, |ui| {
                     if toggle(ui, &mut prefs.starfield).changed() {
                         prefs.save(); // app-only setting, nothing is sent to the keyboard
                     }
@@ -1635,18 +1687,24 @@ impl eframe::App for Zen65StudioApp {
             self.held_mods = 0;
         }
 
-        // Click ripple (+ shockwave that pushes the stars away)
+        // Click feedback: Ember = ripple + shockwave pushing the stars; Moon Haze = rings on water
+        let mist = theme::t().mist;
+        let life = if mist { 1.2 } else { 0.45 };
         if let Some(pos) = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
             self.ripples.push((pos, now));
-            if self.prefs.starfield {
+            if self.prefs.starfield && !mist {
                 self.stars.shockwave(pos, now);
             }
         }
-        self.ripples.retain(|(_, t)| now - t < 0.45);
+        self.ripples.retain(|(_, t)| now - t < life);
         if !self.ripples.is_empty() {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("ripples")));
             for (pos, t) in &self.ripples {
-                let k = ((now - t) / 0.45) as f32;
+                let k = ((now - t) / life) as f32;
+                if mist {
+                    crate::fx::water_ripple(&p, *pos, k);
+                    continue;
+                }
                 let ease = 1.0 - (1.0 - k).powi(3);
                 p.circle_stroke(*pos, 4.0 + 26.0 * ease, Stroke::new(2.0_f32 * (1.0 - k), theme::t().accent.gamma_multiply(0.8 * (1.0 - k))));
                 p.circle_filled(*pos, 3.0 + 14.0 * ease, Color32::from_white_alpha((40.0 * (1.0 - k)) as u8));
@@ -1659,7 +1717,8 @@ impl eframe::App for Zen65StudioApp {
             self.shown_tab = self.tab;
             self.tab_changed_at = now;
         }
-        let tt = (((now - self.tab_changed_at) / 0.25) as f32).clamp(0.0, 1.0);
+        // Moon Haze: slower, calmer fade with no slide
+        let tt = (((now - self.tab_changed_at) / if mist { 0.5 } else { 0.25 }) as f32).clamp(0.0, 1.0);
         // Snapshot mode captures a few frames after switching, so skip the fade there.
         let tab_ease = if self.snap_dir.is_some() { 1.0 } else { 1.0 - (1.0 - tt).powi(3) };
         if tt < 1.0 {
@@ -1674,12 +1733,13 @@ impl eframe::App for Zen65StudioApp {
                 let r = ui.max_rect().expand(20.0);
                 let bg = ui.painter();
                 let th = t();
-                if th.flat {
-                    // Moonlight falling from the top-right corner: one wide, soft halo
-                    let c = Pos2::new(r.right() + 40.0, r.top() - 40.0);
-                    crate::fx::radial_glow(bg, c, 640.0, th.blobs[0].gamma_multiply(th.blob_strength));
+                if th.mist {
+                    crate::fx::moonlit(bg, ctx.screen_rect(), now, self.prefs.starfield);
+                    if self.prefs.starfield {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(50)); // mist drifts slowly: 20 fps is plenty
+                    }
                 }
-                for (c, center, rad) in if th.flat { vec![] } else { vec![
+                for (c, center, rad) in if th.mist { vec![] } else { vec![
                     (th.blobs[0], r.left_top() + Vec2::new(r.width() * 0.15, 90.0), 260.0),
                     (th.blobs[1], r.right_top() + Vec2::new(-r.width() * 0.12, r.height() * 0.45), 300.0),
                     (th.blobs[2], r.left_bottom() + Vec2::new(r.width() * 0.45, -40.0), 280.0),
@@ -1690,7 +1750,7 @@ impl eframe::App for Zen65StudioApp {
                         bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(th.blob_strength));
                     }
                 }
-                if self.prefs.starfield {
+                if self.prefs.starfield && !th.mist {
                     self.stars.update_and_paint(ui.painter(), ctx.screen_rect(), now);
                     crate::fx::keep_animating(ctx);
                 }
@@ -1713,7 +1773,7 @@ impl eframe::App for Zen65StudioApp {
                 // Fade + slide-up the new tab's content
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_opacity(tab_ease);
-                    ui.add_space(14.0 * (1.0 - tab_ease));
+                    ui.add_space(if mist { 0.0 } else { 14.0 * (1.0 - tab_ease) });
                     match self.tab {
                         MainTab::Light => self.render_light_tab(ui),
                         MainTab::Keys => self.render_keys_tab(ui),

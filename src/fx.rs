@@ -251,15 +251,62 @@ pub fn fit_text(p: &Painter, pos: Pos2, align: egui::Align2, text: &str, max_w: 
 /// Smooth radial glow (triangle fan: colour at the centre fading to transparent). No banding,
 /// unlike stacking many faint circles.
 pub fn radial_glow(p: &Painter, c: Pos2, radius: f32, color: Color32) {
+    glow_ellipse(p, c, Vec2::splat(radius), color);
+}
+
+/// Elliptical version of `radial_glow` (radii `r.x`, `r.y`).
+pub fn glow_ellipse(p: &Painter, c: Pos2, r: Vec2, color: Color32) {
     let mut m = Mesh::default();
     m.colored_vertex(c, color);
     let n = 72;
     for i in 0..=n {
         let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        m.colored_vertex(c + Vec2::angled(a) * radius, Color32::TRANSPARENT);
+        m.colored_vertex(c + Vec2::new(a.cos() * r.x, a.sin() * r.y), Color32::TRANSPARENT);
         if i > 0 {
             m.add_triangle(0, i, i + 1);
         }
     }
     p.add(m);
+}
+
+/// Moon Haze background ("sương trăng"): night-lake gradient, a soft moon top-right and, when
+/// `animate`, slow mist bands drifting sideways. Cheap: a handful of meshes per frame.
+pub fn moonlit(p: &Painter, area: Rect, now: f64, animate: bool) {
+    let sky_top = Color32::from_rgb(58, 64, 78); // #3A404E
+    let lake = Color32::from_rgb(34, 40, 54); // #222836
+    vgrad(p, area, sky_top, lake);
+    let cream = Color32::from_rgb(225, 216, 199);
+    // Moon: risen in the quiet gap of the header (between the title and the tabs), with a wide halo
+    let mc = Pos2::new(area.left() + area.width() * 0.335, area.top() + 50.0);
+    radial_glow(p, mc, 360.0, cream.gamma_multiply(0.09));
+    radial_glow(p, mc, 70.0, cream.gamma_multiply(0.20));
+    // Pale disc, slightly hazy
+    p.circle_filled(mc, 18.0, Color32::from_rgb(236, 229, 214).gamma_multiply(0.72));
+    let t = if animate { now as f32 } else { 0.0 };
+    // Mist: wide, flat glows drifting slowly left/right at different speeds
+    let bands = [(0.32, 0.05, 520.0, 0.07), (0.58, -0.035, 640.0, 0.06), (0.84, 0.025, 700.0, 0.075)];
+    for (k, (fy, speed, rx, a)) in bands.iter().enumerate() {
+        let drift = (t * speed + k as f32 * 2.1).sin() * area.width() * 0.25;
+        let c = Pos2::new(area.center().x + drift, area.top() + area.height() * fy);
+        glow_ellipse(p, c, Vec2::new(*rx, 70.0), Color32::from_rgb(200, 198, 196).gamma_multiply(*a));
+    }
+}
+
+/// Moon Haze click: rings spreading on water (flattened ellipses), `k` = 0..1 of its life.
+pub fn water_ripple(p: &Painter, c: Pos2, k: f32) {
+    let cream = Color32::from_rgb(225, 216, 199);
+    for ring in 0..3 {
+        let kk = k * 1.25 - ring as f32 * 0.14;
+        if !(0.0..=1.0).contains(&kk) {
+            continue;
+        }
+        let e = 1.0 - (1.0 - kk).powi(2);
+        let r = Vec2::new(6.0 + 46.0 * e, (6.0 + 46.0 * e) * 0.42);
+        let n = 48;
+        let pts: Vec<Pos2> = (0..n).map(|i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            c + Vec2::new(a.cos() * r.x, a.sin() * r.y)
+        }).collect();
+        p.add(egui::Shape::closed_line(pts, Stroke::new(1.4 * (1.0 - kk) + 0.3, cream.gamma_multiply(0.7 * (1.0 - kk)))));
+    }
 }
