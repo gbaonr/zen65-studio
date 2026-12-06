@@ -294,14 +294,26 @@ pub fn moonlit(p: &Painter, area: Rect, now: f64, animate: bool) {
 
 /// Moon Haze click: rings spreading on water (flattened ellipses), `k` = 0..1 of its life.
 pub fn water_ripple(p: &Painter, c: Pos2, k: f32) {
-    let cream = Color32::from_rgb(225, 216, 199);
+    ripple_rings(p, c, k, Color32::from_rgb(225, 216, 199), 0.42);
+}
+
+/// Moss Light click: a dewdrop landing, round rings in moss green.
+pub fn dew_ripple(p: &Painter, c: Pos2, k: f32) {
+    if k < 0.15 {
+        p.circle_filled(c, 3.5 * (1.0 - k / 0.15) + 1.0, Color32::from_rgb(94, 118, 94).gamma_multiply(0.8));
+    }
+    ripple_rings(p, c, k, Color32::from_rgb(94, 118, 94), 1.0);
+}
+
+/// Three staggered rings growing from `c`; `flat` squashes them vertically (1.0 = circles).
+fn ripple_rings(p: &Painter, c: Pos2, k: f32, cream: Color32, flat: f32) {
     for ring in 0..3 {
         let kk = k * 1.25 - ring as f32 * 0.14;
         if !(0.0..=1.0).contains(&kk) {
             continue;
         }
         let e = 1.0 - (1.0 - kk).powi(2);
-        let r = Vec2::new(6.0 + 46.0 * e, (6.0 + 46.0 * e) * 0.42);
+        let r = Vec2::new(6.0 + 46.0 * e, (6.0 + 46.0 * e) * flat);
         let n = 48;
         let pts: Vec<Pos2> = (0..n).map(|i| {
             let a = i as f32 / n as f32 * std::f32::consts::TAU;
@@ -373,6 +385,113 @@ impl Fireflies {
             let pulse = (0.5 + 0.5 * (t * 0.9 + f.phase * 5.0).sin()).powi(3);
             radial_glow(p, f.p, 7.0 + 9.0 * pulse, warm.gamma_multiply(0.10 + 0.40 * pulse));
             p.circle_filled(f.p, 1.2 + 0.6 * pulse, Color32::from_rgb(255, 250, 215).gamma_multiply(0.45 + 0.55 * pulse));
+        }
+    }
+}
+
+/// Moss Light background: herbarium paper (#DFE3D4) with a sage shade in the lower left, a soft
+/// light patch upper right and a few engraved contour lines. Static: no per-frame cost but meshes.
+pub fn herbarium(p: &Painter, area: Rect) {
+    let paper = Color32::from_rgb(223, 227, 212);
+    let sage = Color32::from_rgb(167, 183, 156);
+    vgrad(p, area, Color32::from_rgb(230, 233, 221), paper);
+    radial_glow(p, Pos2::new(area.right() - 120.0, area.top() + 40.0), 520.0, Color32::from_rgb(250, 251, 246).gamma_multiply(0.7));
+    radial_glow(p, Pos2::new(area.left() + 80.0, area.bottom() + 40.0), 560.0, sage.gamma_multiply(0.45));
+    // Engraved contour lines, like the margin of an old botanical plate
+    for i in 0..7 {
+        let base = area.bottom() - 40.0 - i as f32 * 22.0;
+        let pts: Vec<Pos2> = (0..=48)
+            .map(|j| {
+                let x = area.left() + area.width() * j as f32 / 48.0;
+                let u = j as f32 / 48.0;
+                Pos2::new(x, base - (u * 5.0 + i as f32 * 0.7).sin() * 14.0 - u * 30.0)
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.0_f32, Color32::from_rgb(94, 118, 94).gamma_multiply(0.10))));
+    }
+}
+
+struct Leaf {
+    p: Pos2,
+    spin: f32,
+    phase: f32,
+    size: f32,
+    tint: Color32,
+}
+
+/// Moss Light's own animation: a few small leaves drifting down, swaying and turning.
+/// ponytail: 14 leaves, one small polygon each.
+pub struct Leaves {
+    rng: Rng,
+    leaves: Vec<Leaf>,
+    area: Rect,
+    last_t: f64,
+}
+
+impl Leaves {
+    pub fn new() -> Self {
+        Self { rng: Rng(0xA076_1D64_78BD_642F), leaves: Vec::new(), area: Rect::NOTHING, last_t: 0.0 }
+    }
+
+    fn spawn(&mut self, area: Rect, anywhere: bool) -> Leaf {
+        let tints = [Color32::from_rgb(167, 183, 156), Color32::from_rgb(94, 118, 94), Color32::from_rgb(34, 50, 37)];
+        Leaf {
+            p: Pos2::new(self.rng.range(area.left(), area.right()), if anywhere { self.rng.range(area.top(), area.bottom()) } else { area.top() - 20.0 }),
+            spin: self.rng.range(-1.2, 1.2),
+            phase: self.rng.range(0.0, std::f32::consts::TAU),
+            size: self.rng.range(8.0, 15.0),
+            tint: tints[(self.rng.next() * 3.0) as usize % 3],
+        }
+    }
+
+    /// A click nudges nearby leaves away, like a breath of wind.
+    pub fn gust(&mut self, c: Pos2) {
+        for l in &mut self.leaves {
+            let d = l.p - c;
+            let dist = d.length().max(1.0);
+            if dist < 180.0 {
+                l.p += d / dist * 40.0 * (1.0 - dist / 180.0);
+                l.spin += 1.5 * d.x.signum();
+            }
+        }
+    }
+
+    pub fn update_and_paint(&mut self, p: &Painter, area: Rect, now: f64) {
+        if self.area != area || self.leaves.is_empty() {
+            self.area = area;
+            self.leaves.clear();
+            for _ in 0..14 {
+                let l = self.spawn(area, true);
+                self.leaves.push(l);
+            }
+        }
+        let dt = ((now - self.last_t) as f32).clamp(0.0, 0.1);
+        self.last_t = now;
+        let t = now as f32;
+        for i in 0..self.leaves.len() {
+            let l = &mut self.leaves[i];
+            l.p += Vec2::new((t * 0.8 + l.phase).sin() * 22.0, 18.0 + l.size) * dt;
+            l.spin *= 1.0 - (dt * 0.3).min(1.0) * 0.1;
+            if l.p.y > area.bottom() + 20.0 {
+                self.leaves[i] = self.spawn(area, false);
+            }
+        }
+        for l in &self.leaves {
+            // Leaf: pointed ellipse, rotating and tilting (the x-scale "flips" it as it turns)
+            let a = t * (0.6 + 0.3 * l.spin) + l.phase;
+            let flip = (t * 0.9 + l.phase).cos().abs() * 0.7 + 0.3;
+            let (sa, ca) = a.sin_cos();
+            let pts: Vec<Pos2> = (0..16)
+                .map(|j| {
+                    let u = j as f32 / 16.0 * std::f32::consts::TAU;
+                    let w = u.sin() * l.size * 0.42 * flip * (1.0 - 0.35 * u.cos().abs().powi(4));
+                    let h = u.cos() * l.size;
+                    l.p + Vec2::new(w * ca - h * sa, w * sa + h * ca)
+                })
+                .collect();
+            p.add(egui::Shape::convex_polygon(pts, l.tint.gamma_multiply(0.6), Stroke::NONE));
+            let tip = Vec2::new(-sa, ca) * l.size;
+            p.line_segment([l.p - tip, l.p + tip], Stroke::new(0.8_f32, Color32::from_rgb(34, 50, 37).gamma_multiply(0.25)));
         }
     }
 }

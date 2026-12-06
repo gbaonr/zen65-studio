@@ -26,8 +26,16 @@ enum KeySubTab {
     Macro,
 }
 
-const OK_GREEN: Color32 = Color32::from_rgb(52, 211, 153);
-const ERR_RED: Color32 = Color32::from_rgb(248, 113, 113);
+const OK_GREEN_DARK_BG: Color32 = Color32::from_rgb(52, 211, 153);
+const ERR_RED_DARK_BG: Color32 = Color32::from_rgb(248, 113, 113);
+
+/// Status colours: the bright ones wash out on Moss Light's paper, so it gets deeper shades.
+fn ok_green() -> Color32 {
+    if t().moss { Color32::from_rgb(30, 120, 70) } else { OK_GREEN_DARK_BG }
+}
+fn err_red() -> Color32 {
+    if t().moss { Color32::from_rgb(180, 40, 40) } else { ERR_RED_DARK_BG }
+}
 /// ponytail: debounce for sliders/color picker so dragging doesn't flood the keyboard with writes.
 const APPLY_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -38,6 +46,15 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Frosted-glass card: translucent fill so the background glow shows through.
 fn card() -> egui::Frame {
+    if t().moss {
+        // Pressed paper sheet: a touch lighter than the page, sage hairline, very soft lift
+        return egui::Frame::none()
+            .fill(t().card_fill)
+            .stroke(Stroke::new(1.0_f32, t().card_stroke))
+            .rounding(Rounding::same(14.0))
+            .inner_margin(16.0)
+            .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_rgba_unmultiplied(34, 50, 37, 22) });
+    }
     if t().mist {
         // Frosted pane over the lake: cream hairline, soft deep shadow
         return egui::Frame::none()
@@ -97,7 +114,7 @@ impl egui::Widget for Glass {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let font = FontId::new(13.5, egui::FontFamily::Name("strong".into()));
         // Ember keeps its white labels; Moon Haze tints them (dark on the cream pill)
-        let galley = ui.painter().layout_no_wrap(self.text.clone(), font, if t().mist { Color32::PLACEHOLDER } else { Color32::WHITE });
+        let galley = ui.painter().layout_no_wrap(self.text.clone(), font, if t().mist || t().moss { Color32::PLACEHOLDER } else { Color32::WHITE });
         let want = galley.size() + Vec2::new(28.0, 14.0);
         let mut size = Vec2::new(want.x.max(ui.spacing().interact_size.x), want.y.max(32.0));
         // Respect ui.add_sized(): it gives a justified layout with the requested size.
@@ -134,6 +151,15 @@ impl egui::Widget for Glass {
 fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
     use egui::epaint::Shadow;
     let round = Rounding::same(radius);
+    if t().moss {
+        // Paper button: soft lift, sage hairline; active = solid forest green (the CTA colour)
+        p.add(Shadow { offset: Vec2::new(0.0, 2.0 + 2.0 * hov), blur: 8.0 + 6.0 * hov, spread: 0.0, color: Color32::from_rgba_unmultiplied(34, 50, 37, (18.0 + 22.0 * on) as u8) }.as_shape(r, round));
+        let paper = t().glass_top.lerp_to_gamma(t().glass_bot, hov);
+        p.rect_filled(r, round, paper.lerp_to_gamma(t().act_top, on));
+        let edge = t().key_side.lerp_to_gamma(t().muted, hov).lerp_to_gamma(t().act_border, on);
+        p.rect_stroke(r, round, Stroke::new(1.0_f32, edge));
+        return;
+    }
     p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
     if on > 0.01 {
         p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(t().glow * on) }.as_shape(r, round));
@@ -217,7 +243,7 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
         p.multiply_opacity(e);
 
         paint_glass(&p, rect, 11.0, 0.0, hov.max(on * 0.6));
-        if on > 0.01 && t().mist {
+        if on > 0.01 && (t().mist || t().moss) {
             // Selected: a cream outline and a faint moonlight wash, no spark
             p.add(egui::epaint::Shadow { offset: Vec2::ZERO, blur: 16.0, spread: 0.0, color: t().accent.gamma_multiply(0.18 * on) }.as_shape(rect, Rounding::same(11.0)));
             p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
@@ -251,7 +277,7 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
             p.circle_filled(pos, 5.0, col.gamma_multiply(0.22));
             p.circle_filled(pos, 2.6, col);
         }
-        let hi = if t().mist { t().btn_text_hover } else { t().act_text };
+        let hi = if t().mist || t().moss { t().btn_text_hover } else { t().act_text };
         let text_col = mix(t().text, hi, on.max(hov));
         fit_text(&p, Pos2::new(rect.center().x, rect.bottom() - 15.0), egui::Align2::CENTER_CENTER, name, rect.width() - 14.0, 12.5, 9.0, text_col);
 
@@ -290,7 +316,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let k = ui.ctx().animate_bool(resp.id, *on);
     let p = ui.painter();
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, k);
-    if t().mist {
+    if t().mist || t().moss {
         // Outline track that fills with moon-cream; the knob turns dark on top of it
         p.rect(rect, Rounding::same(11.0), t().accent.gamma_multiply(k), Stroke::new(1.0_f32, t().accent.gamma_multiply(0.45 + 0.55 * k)));
         p.circle_filled(Pos2::new(x, rect.center().y), 7.0, mix(t().muted, t().on_accent, k));
@@ -351,6 +377,7 @@ pub struct Zen65StudioApp {
     key_search: String,
     stars: Starfield,
     flies: crate::fx::Fireflies,
+    leaves: crate::fx::Leaves,
     prefs: Prefs,
     logo: Option<egui::TextureHandle>,
 }
@@ -423,6 +450,7 @@ impl Zen65StudioApp {
             key_search: String::new(),
             stars: Starfield::new(),
             flies: crate::fx::Fireflies::new(),
+            leaves: crate::fx::Leaves::new(),
             prefs,
             logo: image::load_from_memory(include_bytes!("../assets/logo-128.png")).ok().map(|i| {
                 let i = i.to_rgba8();
@@ -436,7 +464,7 @@ impl Zen65StudioApp {
 
     /// egui widget colours for the active theme; call again after switching themes.
     fn apply_visuals(ctx: &egui::Context) {
-        let mut visuals = egui::Visuals::dark();
+        let mut visuals = if t().moss { egui::Visuals::light() } else { egui::Visuals::dark() };
         visuals.window_fill = t().bg_app;
         visuals.panel_fill = t().bg_app;
         visuals.extreme_bg_color = t().bg_deep;
@@ -450,23 +478,26 @@ impl Zen65StudioApp {
         visuals.selection.bg_fill = t().accent;
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, t().text);
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, t().text);
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, if t().moss { t().btn_text_hover } else { Color32::WHITE });
         for w in [
             &mut visuals.widgets.inactive,
             &mut visuals.widgets.hovered,
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            w.rounding = Rounding::same(if t().mist { 10.0 } else { 8.0 });
+            w.rounding = Rounding::same(if t().mist || t().moss { 10.0 } else { 8.0 });
             w.expansion = 0.0;
         }
         visuals.slider_trailing_fill = true;
         visuals.window_rounding = Rounding::same(if t().mist { 16.0 } else { 12.0 });
         // Text on a selected (accent) fill: dark on Moon Haze's cream, white on Ember
-        let on_sel = if t().mist { t().on_accent } else { Color32::WHITE };
+        let on_sel = if t().mist || t().moss { t().on_accent } else { Color32::WHITE };
         visuals.selection.stroke = Stroke::new(1.0_f32, on_sel);
-        if t().mist {
+        if t().mist || t().moss {
             visuals.menu_rounding = Rounding::same(14.0);
+        }
+        if t().moss {
+            visuals.window_stroke = Stroke::new(1.0_f32, t().key_side);
         }
         ctx.set_visuals(visuals);
     }
@@ -670,8 +701,8 @@ impl Zen65StudioApp {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(RichText::new("Zen65 Studio").size(18.0).strong().color(t().text));
                 let (txt, col) = match &self.state {
-                    Some(st) => (format!("• Connected · USB · firmware {:04X}", st.basic_info.fw_rev), OK_GREEN),
-                    None => ("• Not connected".to_owned(), ERR_RED),
+                    Some(st) => (format!("• Connected · USB · firmware {:04X}", st.basic_info.fw_rev), ok_green()),
+                    None => ("• Not connected".to_owned(), err_red()),
                 };
                 ui.label(RichText::new(txt).size(11.5).color(col));
             });
@@ -748,13 +779,13 @@ impl Zen65StudioApp {
 
     fn render_status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::none().fill(t().key_side).inner_margin(egui::Margin::symmetric(16.0, 7.0)))
+            .frame(egui::Frame::none().fill(if t().moss { t().card_fill } else { t().key_side }).inner_margin(egui::Margin::symmetric(16.0, 7.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (icon, col) = if self.status_is_err { ("⚠", ERR_RED) } else { ("✔", OK_GREEN) };
+                    let (icon, col) = if self.status_is_err { ("⚠", err_red()) } else { ("✔", ok_green()) };
                     if !self.status_msg.is_empty() {
                         ui.label(RichText::new(icon).color(col).size(12.5));
-                        ui.label(RichText::new(&self.status_msg).color(if self.status_is_err { ERR_RED } else { t().muted }).size(12.5));
+                        ui.label(RichText::new(&self.status_msg).color(if self.status_is_err { err_red() } else { t().muted }).size(12.5));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let txt = if self.pending_apply.is_some() {
@@ -881,7 +912,8 @@ impl Zen65StudioApp {
                     let halo = egui::epaint::Shadow { offset: Vec2::ZERO, blur: 18.0, spread: 1.0, color: t().accent.gamma_multiply(0.45 * down_t) };
                     painter.add(halo.as_shape(rect, Rounding::same(kr)));
                 } else {
-                    painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), t().accent.gamma_multiply(0.25 * down_t));
+                    let flash = if t().moss { t().bg_app } else { t().accent };
+                    painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), flash.gamma_multiply(0.25 * down_t));
                 }
             }
 
@@ -904,7 +936,7 @@ impl Zen65StudioApp {
                 face_col = mix(face_col, t().violet, 0.22);
             }
             if is_selected {
-                face_col = mix(face_col, t().accent, 0.25);
+                face_col = mix(face_col, if t().moss { t().key_side } else { t().accent }, 0.25);
             }
             face_col = mix(face_col, mix(t().accent, Color32::WHITE, 0.3), 0.35 * down_t);
             let top = skirt.top();
@@ -938,8 +970,10 @@ impl Zen65StudioApp {
                 [face.left_top() + Vec2::new(5.0, 0.5), face.right_top() + Vec2::new(-5.0, 0.5)],
                 Stroke::new(1.0_f32, mix(t().key_highlight, Color32::WHITE, 0.15 + hover_t * 0.25)),
             ); }
+            // Ring for the selected key: must stand out on the plate (Moss's accent is the plate colour)
+            let ring = if t().moss { t().bg_app } else { t().accent };
             if is_selected {
-                painter.rect_stroke(rect.expand(1.5), Rounding::same(kr + 1.0), Stroke::new(2.0_f32, t().accent));
+                painter.rect_stroke(rect.expand(1.5), Rounding::same(kr + 1.0), Stroke::new(2.0_f32, ring));
             } else if is_custom_key {
                 painter.rect_stroke(rect, Rounding::same(kr - 1.0), Stroke::new(1.2_f32, t().violet));
             }
@@ -1084,7 +1118,7 @@ impl Zen65StudioApp {
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::click());
                         let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
                         if zone.colorful {
-                            ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, Color32::WHITE));
+                            ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, if t().moss { t().accent } else { Color32::WHITE }));
                         }
                         let rad = 11.0 + hov * 1.5;
                         let mut m = egui::Mesh::default();
@@ -1107,7 +1141,7 @@ impl Zen65StudioApp {
                             let selected = !zone.colorful && [zone.r, zone.g, zone.b] == *sw;
                             let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
                             if selected {
-                                ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, Color32::WHITE));
+                                ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, if t().moss { t().accent } else { Color32::WHITE }));
                             }
                             ui.painter().circle(r.center(), 11.0 + hov * 1.5, c, Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1223,7 +1257,7 @@ impl Zen65StudioApp {
                 let col = if changed { t().violet } else { t().accent };
                 egui::Frame::none()
                     .fill(t().card_fill)
-                    .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(22)))
+                    .stroke(Stroke::new(1.0_f32, if t().moss { t().card_stroke } else { Color32::from_white_alpha(22) }))
                     .rounding(Rounding::same(10.0))
                     .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                     .show(ui, |ui| {
@@ -1495,7 +1529,9 @@ impl Zen65StudioApp {
                         }
                     }
                 });
-                let (anim, anim_tip) = if t().mist {
+                let (anim, anim_tip) = if t().moss {
+                    ("Falling leaves", "A few leaves drift down the page; click for a dewdrop and a breath of wind")
+                } else if t().mist {
                     ("Fireflies", "Fireflies drift over the moonlit lake; click to scatter them")
                 } else {
                     ("Starfield background", "Falling stars behind the app; click to send a shockwave")
@@ -1686,11 +1722,18 @@ impl eframe::App for Zen65StudioApp {
 
         // Click feedback: Ember = ripple + shockwave pushing the stars; Moon Haze = rings on water
         let mist = theme::t().mist;
-        let life = if mist { 1.2 } else { 0.45 };
+        let moss = theme::t().moss;
+        let life = if mist || moss { 1.2 } else { 0.45 };
         if let Some(pos) = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
             self.ripples.push((pos, now));
             if self.prefs.starfield {
-                if mist { self.flies.scatter(pos) } else { self.stars.shockwave(pos, now) }
+                if mist {
+                    self.flies.scatter(pos)
+                } else if theme::t().moss {
+                    self.leaves.gust(pos)
+                } else {
+                    self.stars.shockwave(pos, now)
+                }
             }
         }
         self.ripples.retain(|(_, t)| now - t < life);
@@ -1700,6 +1743,10 @@ impl eframe::App for Zen65StudioApp {
                 let k = ((now - t) / life) as f32;
                 if mist {
                     crate::fx::water_ripple(&p, *pos, k);
+                    continue;
+                }
+                if moss {
+                    crate::fx::dew_ripple(&p, *pos, k);
                     continue;
                 }
                 let ease = 1.0 - (1.0 - k).powi(3);
@@ -1715,7 +1762,7 @@ impl eframe::App for Zen65StudioApp {
             self.tab_changed_at = now;
         }
         // Moon Haze: slower, calmer fade with no slide
-        let tt = (((now - self.tab_changed_at) / if mist { 0.5 } else { 0.25 }) as f32).clamp(0.0, 1.0);
+        let tt = (((now - self.tab_changed_at) / if mist || moss { 0.5 } else { 0.25 }) as f32).clamp(0.0, 1.0);
         // Snapshot mode captures a few frames after switching, so skip the fade there.
         let tab_ease = if self.snap_dir.is_some() { 1.0 } else { 1.0 - (1.0 - tt).powi(3) };
         if tt < 1.0 {
@@ -1730,6 +1777,13 @@ impl eframe::App for Zen65StudioApp {
                 let r = ui.max_rect().expand(20.0);
                 let bg = ui.painter();
                 let th = t();
+                if th.moss {
+                    crate::fx::herbarium(bg, ctx.screen_rect());
+                    if self.prefs.starfield {
+                        self.leaves.update_and_paint(bg, ctx.screen_rect(), now);
+                        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+                    }
+                }
                 if th.mist {
                     crate::fx::moonlit(bg, ctx.screen_rect(), now, self.prefs.starfield);
                     if self.prefs.starfield {
@@ -1737,7 +1791,7 @@ impl eframe::App for Zen65StudioApp {
                         ctx.request_repaint_after(std::time::Duration::from_millis(33)); // slow motion: 30 fps is plenty
                     }
                 }
-                for (c, center, rad) in if th.mist { vec![] } else { vec![
+                for (c, center, rad) in if th.mist || th.moss { vec![] } else { vec![
                     (th.blobs[0], r.left_top() + Vec2::new(r.width() * 0.15, 90.0), 260.0),
                     (th.blobs[1], r.right_top() + Vec2::new(-r.width() * 0.12, r.height() * 0.45), 300.0),
                     (th.blobs[2], r.left_bottom() + Vec2::new(r.width() * 0.45, -40.0), 280.0),
@@ -1748,7 +1802,7 @@ impl eframe::App for Zen65StudioApp {
                         bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(th.blob_strength));
                     }
                 }
-                if self.prefs.starfield && !th.mist {
+                if self.prefs.starfield && !th.mist && !th.moss {
                     self.stars.update_and_paint(ui.painter(), ctx.screen_rect(), now);
                     crate::fx::keep_animating(ctx);
                 }
@@ -1771,7 +1825,7 @@ impl eframe::App for Zen65StudioApp {
                 // Fade + slide-up the new tab's content
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_opacity(tab_ease);
-                    ui.add_space(if mist { 0.0 } else { 14.0 * (1.0 - tab_ease) });
+                    ui.add_space(if mist || moss { 0.0 } else { 14.0 * (1.0 - tab_ease) });
                     match self.tab {
                         MainTab::Light => self.render_light_tab(ui),
                         MainTab::Keys => self.render_keys_tab(ui),

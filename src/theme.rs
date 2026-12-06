@@ -41,6 +41,8 @@ pub struct Theme {
     /// "Sương trăng" style: pill buttons, fog cards, pebble keys, line-art caps, moon + drifting mist
     /// background with water-ripple clicks. false = Ember's glass + starfield.
     pub mist: bool,
+    /// "Nhà kính thảo mộc": light paper buttons, stone keys on a dark moss plate, falling leaves
+    pub moss: bool,
     // Keyboard plate and picker caps
     pub plate_outer: Color32,
     pub plate_stroke: Color32,
@@ -63,7 +65,7 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     )
 }
 
-pub const THEMES: [Theme; 2] = [
+pub const THEMES: [Theme; 3] = [
     Theme {
         name: "Ember",
         blurb: "Midnight glass, warm orange",
@@ -96,6 +98,7 @@ pub const THEMES: [Theme; 2] = [
         blobs: [rgb(255, 112, 40), rgb(167, 139, 250), rgb(40, 140, 255)],
         blob_strength: 0.0035,
         mist: false,
+        moss: false,
         plate_outer: rgb(27, 29, 37),
         plate_stroke: rgb(52, 56, 70),
         plate_inner: rgb(10, 11, 15),
@@ -138,6 +141,7 @@ pub const THEMES: [Theme; 2] = [
         blobs: [rgb(225, 216, 199), rgb(161, 158, 153), rgb(58, 64, 78)],
         blob_strength: 0.10,
         mist: true,
+        moss: false,
         plate_outer: rgba(80, 86, 100, 70),
         plate_stroke: rgba(225, 216, 199, 40),
         plate_inner: rgba(20, 24, 33, 90),
@@ -145,6 +149,53 @@ pub const THEMES: [Theme; 2] = [
         pick_face_cur: rgba(128, 122, 112, 220),
         pick_face_hover: rgba(120, 126, 142, 160),
         mouse_cur: rgba(128, 122, 112, 220),
+    },
+    // Moss Light (@heydamir gradient 06), light "herbarium" style. All five stops are used:
+    //   0%  #DFE3D4 paper  -> app background (main)
+    //  25%  #A7B79C sage   -> hairlines, keycap sides, leaves
+    //  50%  #5E765E moss   -> secondary text, icons, idle toggles
+    //  75%  #223225 forest -> CTA / active / text / keyboard plate (main)
+    // 100%  #080D09 night  -> plate well behind the keys, strongest text
+    Theme {
+        name: "Moss Light",
+        blurb: "Paper and forest green",
+        accent: rgb(34, 50, 37),
+        on_accent: rgb(223, 227, 212),
+        bg_app: rgb(223, 227, 212),
+        bg_deep: rgb(240, 242, 234),
+        card_fill: rgb(234, 237, 227),
+        card_stroke: rgba(94, 118, 94, 70),
+        bg_key: rgb(240, 242, 234),
+        bg_key_hover: rgb(208, 216, 198),
+        key_side: rgb(167, 183, 156),
+        key_face: rgb(233, 236, 226),
+        key_face_hover: rgb(245, 247, 240),
+        key_highlight: rgb(255, 255, 255),
+        border: rgb(167, 183, 156),
+        text: rgb(34, 50, 37),
+        muted: rgb(94, 118, 94),
+        violet: rgb(124, 98, 176),
+        violet_text: rgb(84, 58, 140),
+        glass_top: rgb(244, 246, 239),
+        glass_bot: rgb(230, 235, 222),
+        act_top: rgb(34, 50, 37),
+        act_bot: rgb(34, 50, 37),
+        act_border: rgb(8, 13, 9),
+        btn_text: rgb(34, 50, 37),
+        btn_text_hover: rgb(8, 13, 9),
+        act_text: rgb(223, 227, 212),
+        glow: 0.0,
+        blobs: [rgb(167, 183, 156), rgb(94, 118, 94), rgb(255, 255, 255)],
+        blob_strength: 0.0,
+        mist: false,
+        moss: true,
+        plate_outer: rgb(34, 50, 37),
+        plate_stroke: rgba(0, 0, 0, 0),
+        plate_inner: rgb(14, 22, 16),
+        pick_face: rgb(240, 242, 234),
+        pick_face_cur: rgb(34, 50, 37),
+        pick_face_hover: rgb(250, 251, 247),
+        mouse_cur: rgb(34, 50, 37),
     },
 ];
 

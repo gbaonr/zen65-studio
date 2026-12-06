@@ -395,7 +395,13 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
 
     // Body: shadow, base, glossy top
     let mist = t().mist;
-    if mist {
+    let moss = t().moss;
+    if moss {
+        // Paper mouse: one light body with a sage outline, buttons separated by hairlines
+        let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 5.0)).collect();
+        p.add(egui::Shape::convex_polygon(shadow, Color32::from_rgba_unmultiplied(34, 50, 37, 30), Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(body.clone(), t().bg_key, Stroke::new(1.2_f32, t().key_side)));
+    } else if mist {
         // Frosted glass body: soft shadow, translucent fill, pale rim
         let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 6.0)).collect();
         p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(60), Stroke::NONE));
@@ -456,7 +462,7 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
 
         let base = if cur { t().mouse_cur } else { t().pick_face };
         let fill = base.lerp_to_gamma(t().pick_face_hover, hov * 0.8).gamma_multiply(vis);
-        let edge = if cur { t().act_border } else if mist { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
+        let edge = if cur { t().act_border } else if moss { t().key_side.lerp_to_gamma(t().muted, hov) } else if mist { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
         match shape {
             Part::Poly(pts) if pts.len() > 2 => {
                 p.add(egui::Shape::convex_polygon(pts, fill, Stroke::new(1.0_f32, edge.gamma_multiply(vis))));
@@ -473,10 +479,10 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
         p.rect(
             lrect,
             Rounding::same(if mist { 13.0 } else { 8.0 }),
-            if mist && cur { t().mouse_cur.gamma_multiply(vis) } else { t().card_fill.lerp_to_gamma(t().mouse_cur, if cur { 0.6 } else { 0.0 }).gamma_multiply(vis) },
+            if (mist || t().moss) && cur { t().mouse_cur.gamma_multiply(vis) } else { t().card_fill.lerp_to_gamma(t().mouse_cur, if cur { 0.6 } else { 0.0 }).gamma_multiply(vis) },
             Stroke::new(1.0_f32, edge.gamma_multiply(vis)),
         );
-        let lab = if mist && cur { t().act_text } else { t().text };
+        let lab = if (mist || t().moss) && cur { t().act_text } else { t().text };
         p.galley(lrect.center() - galley.size() / 2.0, galley, lab.gamma_multiply(vis));
         if lit && (r1.clicked() || r2.clicked()) {
             picked = Some(pk.code);
@@ -488,8 +494,8 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
     // Wheel ridges + glossy highlight on top of everything
     for k in 0..5 {
         let y = wheel.top() + 8.0 + k as f32 * 6.0;
-        p.line_segment([Pos2::new(wheel.left() + 4.0, y), Pos2::new(wheel.right() - 4.0, y)], Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
+        p.line_segment([Pos2::new(wheel.left() + 4.0, y), Pos2::new(wheel.right() - 4.0, y)], Stroke::new(1.0_f32, if moss { t().muted.gamma_multiply(0.6) } else { Color32::from_white_alpha(40) }));
     }
-    if !mist { vgrad(&p, Rect::from_min_max(Pos2::new(c.x - 40.0, bounds.top() + 6.0), Pos2::new(c.x + 40.0, bounds.top() + 60.0)), Color32::from_white_alpha(12), Color32::TRANSPARENT); }
+    if !mist && !moss { vgrad(&p, Rect::from_min_max(Pos2::new(c.x - 40.0, bounds.top() + 6.0), Pos2::new(c.x + 40.0, bounds.top() + 60.0)), Color32::from_white_alpha(12), Color32::TRANSPARENT); }
     picked
 }
