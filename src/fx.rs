@@ -300,9 +300,9 @@ pub fn water_ripple(p: &Painter, c: Pos2, k: f32) {
 /// Moss Light click: a dewdrop landing, round rings in moss green.
 pub fn dew_ripple(p: &Painter, c: Pos2, k: f32) {
     if k < 0.15 {
-        p.circle_filled(c, 3.5 * (1.0 - k / 0.15) + 1.0, Color32::from_rgb(94, 118, 94).gamma_multiply(0.8));
+        p.circle_filled(c, 3.5 * (1.0 - k / 0.15) + 1.0, Color32::from_rgb(34, 50, 37).gamma_multiply(0.8));
     }
-    ripple_rings(p, c, k, Color32::from_rgb(94, 118, 94), 1.0);
+    ripple_rings(p, c, k, Color32::from_rgb(34, 50, 37), 1.0);
 }
 
 /// Three staggered rings growing from `c`; `flat` squashes them vertically (1.0 = circles).
@@ -393,10 +393,11 @@ impl Fireflies {
 /// light patch upper right and a few engraved contour lines. Static: no per-frame cost but meshes.
 pub fn herbarium(p: &Painter, area: Rect) {
     let paper = Color32::from_rgb(223, 227, 212);
-    let sage = Color32::from_rgb(167, 183, 156);
-    vgrad(p, area, Color32::from_rgb(230, 233, 221), paper);
-    radial_glow(p, Pos2::new(area.right() - 120.0, area.top() + 40.0), 520.0, Color32::from_rgb(250, 251, 246).gamma_multiply(0.7));
-    radial_glow(p, Pos2::new(area.left() + 80.0, area.bottom() + 40.0), 560.0, sage.gamma_multiply(0.45));
+    let sage = Color32::from_rgb(167, 183, 156); // 25%: the page itself
+    let moss = Color32::from_rgb(94, 118, 94);
+    vgrad(p, area, Color32::from_rgb(178, 193, 167), sage);
+    radial_glow(p, Pos2::new(area.right() - 120.0, area.top() + 40.0), 560.0, paper.gamma_multiply(0.35));
+    radial_glow(p, Pos2::new(area.left() + 80.0, area.bottom() + 40.0), 560.0, moss.gamma_multiply(0.22));
     // Engraved contour lines, like the margin of an old botanical plate
     for i in 0..7 {
         let base = area.bottom() - 40.0 - i as f32 * 22.0;
@@ -407,7 +408,7 @@ pub fn herbarium(p: &Painter, area: Rect) {
                 Pos2::new(x, base - (u * 5.0 + i as f32 * 0.7).sin() * 14.0 - u * 30.0)
             })
             .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(1.0_f32, Color32::from_rgb(94, 118, 94).gamma_multiply(0.10))));
+        p.add(egui::Shape::line(pts, Stroke::new(1.0_f32, Color32::from_rgb(34, 50, 37).gamma_multiply(0.10))));
     }
 }
 
@@ -434,7 +435,7 @@ impl Leaves {
     }
 
     fn spawn(&mut self, area: Rect, anywhere: bool) -> Leaf {
-        let tints = [Color32::from_rgb(167, 183, 156), Color32::from_rgb(94, 118, 94), Color32::from_rgb(34, 50, 37)];
+        let tints = [Color32::from_rgb(223, 227, 212), Color32::from_rgb(94, 118, 94), Color32::from_rgb(34, 50, 37)];
         Leaf {
             p: Pos2::new(self.rng.range(area.left(), area.right()), if anywhere { self.rng.range(area.top(), area.bottom()) } else { area.top() - 20.0 }),
             spin: self.rng.range(-1.2, 1.2),

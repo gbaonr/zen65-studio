@@ -5,11 +5,11 @@ Nguồn: `src/theme.rs` (bảng màu), `src/fx.rs` (nền, animation). Cập nh�
 
 | Thành phần | Ember | Moon Haze | Moss Light |
 |---|---|---|---|
-| Nền app | `#0D0E13` + 3 vệt sáng mờ cam `#FF7028` / tím `#A78BFA` / xanh `#288CFF` | Gradient `#3A404E` → `#222836`, ánh trăng `#E1D8C7`, sương `#747883` | Giấy `#DFE3D4` (0%), bóng xô thơm `#A7B79C` góc dưới, vân khắc `#5E765E` 10% |
-| Animation nền | Sao (trắng, xanh, đào, tím) + sao băng `#FFE6CD` | Đom đóm `#ECDE96` | Lá rơi `#A7B79C` / `#5E765E` / `#223225` |
-| Bấm chuột lên nền | Vòng cam `#FF7028` + sóng đẩy sao | Gợn nước kem `#E1D8C7` | Giọt sương `#5E765E` + gió đẩy lá |
-| Khung (card) | `#1A1C26` 75%, viền trắng 7%, bóng đen | `#2C3240` 67%, viền kem `#E1D8C7` 10% | `#EAEDE3`, viền `#5E765E` 27%, bóng lục rất nhẹ |
-| Nút thường | Kính `#3E4358` → `#1C1E29`, viền trắng mảnh | Kính `#5C6272` → `#262B38`, viền trắng mảnh | Giấy `#F4F6EF` (hover `#E6EBDE`), viền `#A7B79C` (hover `#5E765E`) |
+| Nền app | `#0D0E13` + 3 vệt sáng mờ cam `#FF7028` / tím `#A78BFA` / xanh `#288CFF` | Gradient `#3A404E` → `#222836`, ánh trăng `#E1D8C7`, sương `#747883` | Xô thơm `#A7B79C` (25%), ánh giấy `#DFE3D4` góc trên, bóng rêu `#5E765E` góc dưới, vân khắc `#223225` 10% |
+| Animation nền | Sao (trắng, xanh, đào, tím) + sao băng `#FFE6CD` | Đom đóm `#ECDE96` | Lá rơi `#DFE3D4` / `#5E765E` / `#223225` |
+| Bấm chuột lên nền | Vòng cam `#FF7028` + sóng đẩy sao | Gợn nước kem `#E1D8C7` | Giọt sương `#223225` + gió đẩy lá |
+| Khung (card) | `#1A1C26` 75%, viền trắng 7%, bóng đen | `#2C3240` 67%, viền kem `#E1D8C7` 10% | Giấy `#DFE3D4` (0%), viền `#5E765E` 35%, bóng lục rất nhẹ |
+| Nút thường | Kính `#3E4358` → `#1C1E29`, viền trắng mảnh | Kính `#5C6272` → `#262B38`, viền trắng mảnh | Giấy `#E8ECE1` (hover `#F4F6EF`), viền `#7C9178` (hover `#5E765E`) |
 | Chữ nút thường | `#FFFFFF` | `#D6D0C6` (hover `#F4EEE2`) | `#223225` (hover `#080D09`) |
 | Nút / tab đang chọn (CTA) | Kính cam `#803E1E` → `#422014`, viền `#FF8C50`, phát sáng cam | Kính nâu kem `#9C927E` → `#4A4846`, viền `#F0E6CE` | Đặc lục rừng `#223225` (75%), viền `#080D09` (100%) |
 | Chữ nút đang chọn | `#FFFFFF` | `#F8F0E0` | `#DFE3D4` |

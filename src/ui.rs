@@ -156,7 +156,7 @@ fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
         p.add(Shadow { offset: Vec2::new(0.0, 2.0 + 2.0 * hov), blur: 8.0 + 6.0 * hov, spread: 0.0, color: Color32::from_rgba_unmultiplied(34, 50, 37, (18.0 + 22.0 * on) as u8) }.as_shape(r, round));
         let paper = t().glass_top.lerp_to_gamma(t().glass_bot, hov);
         p.rect_filled(r, round, paper.lerp_to_gamma(t().act_top, on));
-        let edge = t().key_side.lerp_to_gamma(t().muted, hov).lerp_to_gamma(t().act_border, on);
+        let edge = t().border.lerp_to_gamma(t().muted, hov).lerp_to_gamma(t().act_border, on);
         p.rect_stroke(r, round, Stroke::new(1.0_f32, edge));
         return;
     }

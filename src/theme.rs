@@ -151,8 +151,8 @@ pub const THEMES: [Theme; 3] = [
         mouse_cur: rgba(128, 122, 112, 220),
     },
     // Moss Light (@heydamir gradient 06), light "herbarium" style. All five stops are used:
-    //   0%  #DFE3D4 paper  -> app background (main)
-    //  25%  #A7B79C sage   -> hairlines, keycap sides, leaves
+    //   0%  #DFE3D4 paper  -> cards, buttons, text on CTA (main)
+    //  25%  #A7B79C sage   -> app background, keycap sides
     //  50%  #5E765E moss   -> secondary text, icons, idle toggles
     //  75%  #223225 forest -> CTA / active / text / keyboard plate (main)
     // 100%  #080D09 night  -> plate well behind the keys, strongest text
@@ -161,23 +161,23 @@ pub const THEMES: [Theme; 3] = [
         blurb: "Paper and forest green",
         accent: rgb(34, 50, 37),
         on_accent: rgb(223, 227, 212),
-        bg_app: rgb(223, 227, 212),
+        bg_app: rgb(167, 183, 156),
         bg_deep: rgb(240, 242, 234),
-        card_fill: rgb(234, 237, 227),
-        card_stroke: rgba(94, 118, 94, 70),
+        card_fill: rgb(223, 227, 212),
+        card_stroke: rgba(94, 118, 94, 90),
         bg_key: rgb(240, 242, 234),
         bg_key_hover: rgb(208, 216, 198),
         key_side: rgb(167, 183, 156),
         key_face: rgb(233, 236, 226),
         key_face_hover: rgb(245, 247, 240),
         key_highlight: rgb(255, 255, 255),
-        border: rgb(167, 183, 156),
+        border: rgb(124, 145, 120),
         text: rgb(34, 50, 37),
         muted: rgb(94, 118, 94),
         violet: rgb(124, 98, 176),
         violet_text: rgb(84, 58, 140),
-        glass_top: rgb(244, 246, 239),
-        glass_bot: rgb(230, 235, 222),
+        glass_top: rgb(232, 236, 225),
+        glass_bot: rgb(244, 246, 239),
         act_top: rgb(34, 50, 37),
         act_bot: rgb(34, 50, 37),
         act_border: rgb(8, 13, 9),
