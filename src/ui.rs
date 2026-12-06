@@ -4,6 +4,7 @@ use crate::hid_client::{DeviceState, Zen65Client};
 use crate::fx::{fit_text, vgrad, Starfield};
 use crate::layout::{format_keycode, BASIC_KEYS, LED_MODES, MOUSE_KEYS, ZEN65_KEYS};
 use crate::picker;
+use crate::theme::{self, t};
 use crate::protocol::{KeyboardBackup, MacroAction, MacroItem, LED_COUNT, MATRIX_SLOTS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,19 +26,6 @@ enum KeySubTab {
     Macro,
 }
 
-const ACCENT: Color32 = Color32::from_rgb(255, 112, 40);
-const BG_APP: Color32 = Color32::from_rgb(13, 14, 19);
-const BG_CARD: Color32 = Color32::from_rgb(21, 23, 30);
-const BG_KEY: Color32 = Color32::from_rgb(34, 37, 48);
-const BG_KEY_HOVER: Color32 = Color32::from_rgb(46, 50, 66);
-const KEY_SIDE: Color32 = Color32::from_rgb(20, 22, 29);
-const KEY_FACE: Color32 = Color32::from_rgb(40, 44, 57);
-const KEY_FACE_HOVER: Color32 = Color32::from_rgb(54, 59, 77);
-const KEY_HIGHLIGHT: Color32 = Color32::from_rgb(70, 76, 96);
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 42, 55);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(232, 235, 243);
-const TEXT_MUTED: Color32 = Color32::from_rgb(130, 137, 156);
-const CUSTOM_VIOLET: Color32 = Color32::from_rgb(167, 139, 250);
 const OK_GREEN: Color32 = Color32::from_rgb(52, 211, 153);
 const ERR_RED: Color32 = Color32::from_rgb(248, 113, 113);
 /// ponytail: debounce for sliders/color picker so dragging doesn't flood the keyboard with writes.
@@ -51,8 +39,8 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// Frosted-glass card: translucent fill so the background glow shows through.
 fn card() -> egui::Frame {
     egui::Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(26, 28, 38, 190))
-        .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(18)))
+        .fill(t().card_fill)
+        .stroke(Stroke::new(1.0_f32, t().card_stroke))
         .rounding(Rounding::same(14.0))
         .inner_margin(16.0)
         .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 8.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(70) })
@@ -125,7 +113,7 @@ impl egui::Widget for Glass {
         let r = rect.shrink(down * 1.0).translate(Vec2::new(0.0, down * 1.0 - hov * (1.0 - down) * 1.0));
         let p = ui.painter();
         paint_glass(p, r, 10.0, on, hov);
-        let text_col = mix(mix(Color32::from_rgb(196, 202, 218), Color32::from_rgb(236, 239, 246), hov), Color32::from_rgb(255, 222, 198), on);
+        let text_col = mix(mix(t().btn_text, t().btn_text_hover, hov), t().act_text, on);
         p.galley(r.center() - galley.size() / 2.0, galley, text_col);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
@@ -138,14 +126,14 @@ fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
     let round = Rounding::same(radius);
     p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
     if on > 0.01 {
-        p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 14.0, spread: 0.0, color: ACCENT.gamma_multiply(0.16 * on) }.as_shape(r, round));
+        p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(t().glow * on) }.as_shape(r, round));
     }
     // Ghost body: dim frosted slate. Active body: the same dark glass tinted with ember orange
     // (not a solid orange fill: that glared and made the text hard to read).
-    let g_top = Color32::from_rgba_unmultiplied(62, 67, 88, (150.0 + 40.0 * hov) as u8);
-    let g_bot = Color32::from_rgba_unmultiplied(28, 30, 41, 215);
-    let a_top = Color32::from_rgba_unmultiplied(128, 62, 30, (225.0 + 20.0 * hov) as u8);
-    let a_bot = Color32::from_rgba_unmultiplied(66, 32, 20, 235);
+    let g_top = t().glass_top.gamma_multiply(1.0 + 0.25 * hov);
+    let g_bot = t().glass_bot;
+    let a_top = t().act_top;
+    let a_bot = t().act_bot;
     crate::fx::rounded_vgrad(p, r, round, g_top.lerp_to_gamma(a_top, on), g_bot.lerp_to_gamma(a_bot, on));
     // Inner highlight: a thin glossy line just inside the top edge
     let hl = egui::lerp(34.0..=60.0, on) + 26.0 * hov;
@@ -154,7 +142,7 @@ fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
         Stroke::new(1.0_f32, Color32::from_white_alpha(hl as u8)),
     );
     // Hairline border: orange rim marks the active state
-    let border = Color32::from_white_alpha((20.0 + 24.0 * hov) as u8).lerp_to_gamma(Color32::from_rgba_unmultiplied(255, 140, 80, 150), on);
+    let border = Color32::from_white_alpha((20.0 + 24.0 * hov) as u8).lerp_to_gamma(t().act_border, on);
     p.rect_stroke(r, round, Stroke::new(1.0_f32, border));
 }
 
@@ -220,8 +208,8 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
 
         paint_glass(&p, rect, 11.0, 0.0, hov.max(on * 0.6));
         if on > 0.01 {
-            p.add(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: ACCENT.gamma_multiply(0.35 * on) }.as_shape(rect, Rounding::same(11.0)));
-            p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, ACCENT.gamma_multiply(on)));
+            p.add(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: t().accent.gamma_multiply(0.35 * on) }.as_shape(rect, Rounding::same(11.0)));
+            p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
             // Spark travelling around the border
             let u = (now as f32 * 0.4).fract();
             let per = 2.0 * (rect.width() + rect.height());
@@ -236,8 +224,8 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
                 Pos2::new(rect.left(), rect.bottom() - (d - 2.0 * rect.width() - rect.height()))
             };
             let pos = pos.clamp(rect.shrink(3.0).min, rect.shrink(3.0).max);
-            p.circle_filled(pos, 7.0, ACCENT.gamma_multiply(0.25 * on));
-            p.circle_filled(pos, 2.2, Color32::from_rgb(255, 225, 200).gamma_multiply(on));
+            p.circle_filled(pos, 7.0, t().accent.gamma_multiply(0.25 * on));
+            p.circle_filled(pos, 2.2, t().act_text.gamma_multiply(on));
         }
         // Live preview strip
         let strip = Rect::from_min_size(rect.min + Vec2::new(10.0, 10.0), Vec2::new(rect.width() - 20.0, 14.0));
@@ -249,7 +237,7 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
             p.circle_filled(pos, 5.0, col.gamma_multiply(0.22));
             p.circle_filled(pos, 2.6, col);
         }
-        let text_col = mix(TEXT_PRIMARY, Color32::WHITE, on.max(hov));
+        let text_col = mix(t().text, Color32::WHITE, on.max(hov));
         fit_text(&p, Pos2::new(rect.center().x, rect.bottom() - 15.0), egui::Align2::CENTER_CENTER, name, rect.width() - 14.0, 12.5, 9.0, text_col);
 
         let hint = if *m == 0xFD { "Mode 22: paint each key yourself".to_owned() } else { format!("Mode {}", m + 1) };
@@ -266,7 +254,7 @@ fn glass(text: &str, kind: GlassKind) -> Glass {
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).size(11.5).strong().color(TEXT_MUTED));
+    ui.label(RichText::new(text.to_uppercase()).size(11.5).strong().color(t().muted));
 }
 
 fn ghost_btn(text: &str) -> Glass {
@@ -284,11 +272,11 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool(resp.id, *on);
+    let k = ui.ctx().animate_bool(resp.id, *on);
     let p = ui.painter();
-    p.rect_filled(rect, Rounding::same(11.0), mix(BG_KEY_HOVER, ACCENT, t));
-    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-    p.circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);
+    p.rect_filled(rect, Rounding::same(11.0), mix(t().bg_key_hover, t().accent, k));
+    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, k);
+    p.circle_filled(Pos2::new(x, rect.center().y), 8.0, mix(Color32::WHITE, t().on_accent, k));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -340,6 +328,7 @@ pub struct Zen65StudioApp {
     stars: Starfield,
     prefs: Prefs,
     logo: Option<egui::TextureHandle>,
+    grain: Option<egui::TextureHandle>,
 }
 
 /// Small UI preferences remembered between launches (%APPDATA%\zen65-studio\prefs.json).
@@ -347,11 +336,12 @@ pub struct Zen65StudioApp {
 #[serde(default)]
 struct Prefs {
     starfield: bool,
+    theme: usize,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { starfield: true }
+        Self { starfield: true, theme: 0 }
     }
 }
 
@@ -375,6 +365,8 @@ impl Prefs {
 
 impl Zen65StudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>, snap_dir: Option<std::path::PathBuf>) -> Self {
+        let prefs = Prefs::load();
+        theme::set(prefs.theme);
         Self::configure_theme(&cc.egui_ctx);
         let mut app = Self {
             client: None,
@@ -404,7 +396,8 @@ impl Zen65StudioApp {
             ripples: Vec::new(),
             key_search: String::new(),
             stars: Starfield::new(),
-            prefs: Prefs::load(),
+            prefs,
+            grain: None,
             logo: image::load_from_memory(include_bytes!("../assets/logo-128.png")).ok().map(|i| {
                 let i = i.to_rgba8();
                 let ci = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw());
@@ -413,6 +406,38 @@ impl Zen65StudioApp {
         };
         app.reconnect_and_read();
         app
+    }
+
+    /// egui widget colours for the active theme; call again after switching themes.
+    fn apply_visuals(ctx: &egui::Context) {
+        let mut visuals = egui::Visuals::dark();
+        visuals.window_fill = t().bg_app;
+        visuals.panel_fill = t().bg_app;
+        visuals.extreme_bg_color = t().bg_deep;
+        visuals.widgets.noninteractive.bg_fill = t().key_side;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t().border);
+        visuals.widgets.inactive.bg_fill = t().bg_key;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, t().border);
+        visuals.widgets.hovered.bg_fill = t().bg_key_hover;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, t().accent);
+        visuals.widgets.active.bg_fill = t().accent;
+        visuals.selection.bg_fill = t().accent;
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, t().text);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, t().text);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        for w in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            w.rounding = Rounding::same(8.0);
+            w.expansion = 0.0;
+        }
+        visuals.slider_trailing_fill = true;
+        visuals.window_rounding = Rounding::same(12.0);
+        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        ctx.set_visuals(visuals);
     }
 
     fn configure_theme(ctx: &egui::Context) {
@@ -431,34 +456,7 @@ impl Zen65StudioApp {
         fonts.families.insert(egui::FontFamily::Name("strong".into()), strong);
         ctx.set_fonts(fonts);
 
-        let mut visuals = egui::Visuals::dark();
-        visuals.window_fill = BG_APP;
-        visuals.panel_fill = BG_APP;
-        visuals.extreme_bg_color = Color32::from_rgb(12, 13, 18);
-        visuals.widgets.noninteractive.bg_fill = BG_CARD;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-        visuals.widgets.inactive.bg_fill = BG_KEY;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-        visuals.widgets.hovered.bg_fill = BG_KEY_HOVER;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-        visuals.widgets.active.bg_fill = ACCENT;
-        visuals.selection.bg_fill = ACCENT;
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-        for w in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-            &mut visuals.widgets.open,
-        ] {
-            w.rounding = Rounding::same(8.0);
-            w.expansion = 0.0;
-        }
-        visuals.slider_trailing_fill = true;
-        visuals.window_rounding = Rounding::same(12.0);
-        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-        ctx.set_visuals(visuals);
+        Self::apply_visuals(ctx);
 
         ctx.style_mut(|s| {
             s.spacing.item_spacing = Vec2::new(8.0, 8.0);
@@ -638,7 +636,7 @@ impl Zen65StudioApp {
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("Zen65 Studio").size(18.0).strong().color(TEXT_PRIMARY));
+                ui.label(RichText::new("Zen65 Studio").size(18.0).strong().color(t().text));
                 let (txt, col) = match &self.state {
                     Some(st) => (format!("• Connected · USB · firmware {:04X}", st.basic_info.fw_rev), OK_GREEN),
                     None => ("• Not connected".to_owned(), ERR_RED),
@@ -682,7 +680,7 @@ impl Zen65StudioApp {
         let bar_size = Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0);
         let (bar, _) = ui.allocate_exact_size(bar_size, egui::Sense::hover());
         let p = ui.painter();
-        p.rect(bar, Rounding::same(14.0), Color32::from_rgba_unmultiplied(26, 28, 38, 190), Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
+        p.rect(bar, Rounding::same(14.0), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
         let idx = tabs.iter().position(|(t, _)| *t == self.tab).unwrap_or(0) as f32;
         let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
         let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
@@ -692,7 +690,7 @@ impl Zen65StudioApp {
             let resp = ui.interact(r, egui::Id::new(("tab", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let near = 1.0 - (x - i as f32).abs().min(1.0);
             let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
-            let col = mix(mix(TEXT_MUTED, TEXT_PRIMARY, hov), Color32::WHITE, near);
+            let col = mix(mix(theme::t().muted, theme::t().text, hov), theme::t().act_text, near);
             ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, FontId::proportional(14.0), col);
             if resp.clicked() {
                 self.tab = *t;
@@ -702,13 +700,13 @@ impl Zen65StudioApp {
 
     fn render_status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::none().fill(BG_CARD).inner_margin(egui::Margin::symmetric(16.0, 7.0)))
+            .frame(egui::Frame::none().fill(t().key_side).inner_margin(egui::Margin::symmetric(16.0, 7.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (icon, col) = if self.status_is_err { ("⚠", ERR_RED) } else { ("✔", OK_GREEN) };
                     if !self.status_msg.is_empty() {
                         ui.label(RichText::new(icon).color(col).size(12.5));
-                        ui.label(RichText::new(&self.status_msg).color(if self.status_is_err { ERR_RED } else { TEXT_MUTED }).size(12.5));
+                        ui.label(RichText::new(&self.status_msg).color(if self.status_is_err { ERR_RED } else { t().muted }).size(12.5));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let txt = if self.pending_apply.is_some() {
@@ -718,7 +716,7 @@ impl Zen65StudioApp {
                         } else {
                             "Changes save to the keyboard automatically"
                         };
-                        ui.label(RichText::new(txt).color(TEXT_MUTED).size(11.5));
+                        ui.label(RichText::new(txt).color(t().muted).size(11.5));
                     });
                 });
             });
@@ -742,8 +740,8 @@ impl Zen65StudioApp {
         let painter = ui.painter_at(outer_rect.expand(4.0));
         // Case: drop shadow, body, inner plate
         painter.rect_filled(outer_rect.translate(Vec2::new(0.0, 4.0)), Rounding::same(16.0), Color32::from_black_alpha(90));
-        painter.rect(outer_rect, Rounding::same(16.0), Color32::from_rgb(27, 29, 37), Stroke::new(1.0_f32, Color32::from_rgb(52, 56, 70)));
-        painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(10.0), Color32::from_rgb(10, 11, 15));
+        painter.rect(outer_rect, Rounding::same(16.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
+        painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(10.0), t().plate_inner);
 
         // Underglow preview (lighting tab only): approximates the zone colour, not the exact animation.
         let zone = state.function.zones[self.selected_zone];
@@ -817,29 +815,29 @@ impl Zen65StudioApp {
                 }
             }
             if down_t > 0.01 {
-                painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), ACCENT.gamma_multiply(0.25 * down_t));
+                painter.rect_filled(rect.expand(3.0 + 3.0 * down_t), Rounding::same(10.0), t().accent.gamma_multiply(0.25 * down_t));
             }
 
             // Keycap: skirt (dark at the bottom), sculpted top face, sheen, bright rim
             let skirt = Rect::from_min_max(rect.min + Vec2::new(0.0, 6.0 - depth), rect.max);
-            painter.rect_filled(skirt, Rounding::same(7.0), KEY_SIDE);
+            painter.rect_filled(skirt, Rounding::same(7.0), t().key_side);
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(skirt.left(), skirt.center().y), skirt.max),
                 Rounding { nw: 0.0, ne: 0.0, sw: 7.0, se: 7.0 },
                 Color32::from_black_alpha(60),
             );
-            let mut face_col = mix(KEY_FACE, KEY_FACE_HOVER, hover_t);
+            let mut face_col = mix(t().key_face, t().key_face_hover, hover_t);
             if let Some(g) = glow {
                 face_col = mix(face_col, g, if has_led { 0.35 } else { 0.12 * glow_alpha });
             }
             let overridden = is_custom_key && !show_glow;
             if overridden {
-                face_col = mix(face_col, CUSTOM_VIOLET, 0.22);
+                face_col = mix(face_col, t().violet, 0.22);
             }
             if is_selected {
-                face_col = mix(face_col, ACCENT, 0.25);
+                face_col = mix(face_col, t().accent, 0.25);
             }
-            face_col = mix(face_col, mix(ACCENT, Color32::WHITE, 0.3), 0.35 * down_t);
+            face_col = mix(face_col, mix(t().accent, Color32::WHITE, 0.3), 0.35 * down_t);
             let top = skirt.top();
             let face = Rect::from_min_max(
                 Pos2::new(rect.left() + 4.0, top + 1.5),
@@ -855,35 +853,35 @@ impl Zen65StudioApp {
             );
             painter.line_segment(
                 [face.left_top() + Vec2::new(5.0, 0.5), face.right_top() + Vec2::new(-5.0, 0.5)],
-                Stroke::new(1.0_f32, mix(KEY_HIGHLIGHT, Color32::WHITE, 0.15 + hover_t * 0.25)),
+                Stroke::new(1.0_f32, mix(t().key_highlight, Color32::WHITE, 0.15 + hover_t * 0.25)),
             );
             if is_selected {
-                painter.rect_stroke(rect.expand(1.5), Rounding::same(8.0), Stroke::new(2.0_f32, ACCENT));
+                painter.rect_stroke(rect.expand(1.5), Rounding::same(8.0), Stroke::new(2.0_f32, t().accent));
             } else if is_custom_key {
-                painter.rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.2_f32, CUSTOM_VIOLET));
+                painter.rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.2_f32, t().violet));
             }
 
             let top_label = k.label;
             let bind_label = format_keycode(cur_code);
             let show_bind = bind_label != top_label && bind_label != "—";
-            let label_col = if let (Some(g), false) = (glow, has_led) { mix(TEXT_PRIMARY, g, 0.25) } else { TEXT_PRIMARY };
+            let label_col = if let (Some(g), false) = (glow, has_led) { mix(t().text, g, 0.25) } else { t().text };
             let size = if top_label.chars().count() <= 2 { 14.0 } else { 11.5 };
             let fw = face.width() - 8.0;
             if overridden {
                 // Changed key: what it does NOW, big; the original key name small in the corner
-                fit_text(&painter, face.left_top() + Vec2::new(5.0, 3.0), egui::Align2::LEFT_TOP, top_label, fw - 10.0, 9.0, 7.0, TEXT_MUTED);
+                fit_text(&painter, face.left_top() + Vec2::new(5.0, 3.0), egui::Align2::LEFT_TOP, top_label, fw - 10.0, 9.0, 7.0, t().muted);
                 let bsize = if bind_label.chars().count() <= 2 { 14.0 } else { 11.5 };
-                fit_text(&painter, face.center() + Vec2::new(0.0, 4.0), egui::Align2::CENTER_CENTER, &bind_label, fw, bsize, 7.5, Color32::from_rgb(226, 216, 255));
+                fit_text(&painter, face.center() + Vec2::new(0.0, 4.0), egui::Align2::CENTER_CENTER, &bind_label, fw, bsize, 7.5, t().violet_text);
             } else {
                 let center = face.center() - Vec2::new(0.0, if show_bind { 6.0 } else { 0.0 });
                 fit_text(&painter, center, egui::Align2::CENTER_CENTER, top_label, fw, size, 8.0, label_col);
             }
             if show_bind && !overridden {
-                let c = if is_custom_key { CUSTOM_VIOLET } else { ACCENT };
+                let c = if is_custom_key { t().violet } else { t().accent };
                 fit_text(&painter, Pos2::new(face.center().x, face.bottom() - 4.0), egui::Align2::CENTER_BOTTOM, &bind_label, fw, 10.0, 7.0, c);
             }
             if is_custom_key {
-                painter.circle_filled(Pos2::new(face.right() - 5.0, face.top() + 5.0), 2.5, CUSTOM_VIOLET);
+                painter.circle_filled(Pos2::new(face.right() - 5.0, face.top() + 5.0), 2.5, t().violet);
             }
 
             if resp.clicked() {
@@ -930,7 +928,7 @@ impl Zen65StudioApp {
                 ui.horizontal(|ui| {
                     section_title(ui, "Effect");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.checkbox(&mut self.sync_all_zones, RichText::new("All zones").size(12.5).color(TEXT_MUTED));
+                        ui.checkbox(&mut self.sync_all_zones, RichText::new("All zones").size(12.5).color(t().muted));
                     });
                 });
                 ui.add_space(8.0);
@@ -969,10 +967,10 @@ impl Zen65StudioApp {
                     trigger_debounced = true;
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Slow").size(11.5).color(TEXT_MUTED));
+                    ui.label(RichText::new("Slow").size(11.5).color(t().muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(62.0);
-                        ui.label(RichText::new("Fast").size(11.5).color(TEXT_MUTED));
+                        ui.label(RichText::new("Fast").size(11.5).color(t().muted));
                     });
                 });
                 ui.add_space(6.0);
@@ -983,7 +981,7 @@ impl Zen65StudioApp {
                         if toggle(ui, &mut zone.colorful).changed() {
                             trigger_apply_fn = true;
                         }
-                        ui.label(RichText::new("Rainbow").size(12.5).color(TEXT_MUTED));
+                        ui.label(RichText::new("Rainbow").size(12.5).color(t().muted));
                     });
                 });
                 ui.add_space(4.0);
@@ -1013,7 +1011,7 @@ impl Zen65StudioApp {
                             self.paint_color = rgb;
                             trigger_debounced = true;
                         }
-                        ui.label(RichText::new(format!("#{:02X}{:02X}{:02X}", zone.r, zone.g, zone.b)).monospace().size(12.0).color(TEXT_MUTED));
+                        ui.label(RichText::new(format!("#{:02X}{:02X}{:02X}", zone.r, zone.g, zone.b)).monospace().size(12.0).color(t().muted));
                     });
                 });
 
@@ -1028,7 +1026,7 @@ impl Zen65StudioApp {
                 if zone.mode == 0xFD {
                     ui.add_space(8.0);
                     ui.separator();
-                    ui.label(RichText::new("Custom: click keys above to paint them").strong().color(CUSTOM_VIOLET));
+                    ui.label(RichText::new("Custom: click keys above to paint them").strong().color(t().violet));
                     ui.horizontal(|ui| {
                         ui.label("Brush");
                         ui.color_edit_button_srgb(&mut self.paint_color);
@@ -1093,10 +1091,10 @@ impl Zen65StudioApp {
             let dot = |ui: &mut egui::Ui, c: Color32, text: String, tip: &str| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.0, c);
-                ui.label(RichText::new(text).size(12.5).color(TEXT_MUTED)).on_hover_text(tip);
+                ui.label(RichText::new(text).size(12.5).color(t().muted)).on_hover_text(tip);
             };
-            dot(ui, ACCENT, "Built-in".into(), "Orange labels: what the key does on this layer by default");
-            dot(ui, CUSTOM_VIOLET, format!("Changed ({changes})"), "Violet keys: you changed what they do");
+            dot(ui, t().accent, "Built-in".into(), "Orange labels: what the key does on this layer by default");
+            dot(ui, t().violet, format!("Changed ({changes})"), "Violet keys: you changed what they do");
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(ghost_btn(&format!("Reset FN{layer}"))).on_hover_text("Restore every key on this layer to its default").clicked() {
@@ -1106,9 +1104,9 @@ impl Zen65StudioApp {
                     new_code = Some(def_code);
                 }
                 // Selected-key pill
-                let col = if changed { CUSTOM_VIOLET } else { ACCENT };
+                let col = if changed { t().violet } else { t().accent };
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(26, 28, 38, 200))
+                    .fill(t().card_fill)
                     .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(22)))
                     .rounding(Rounding::same(10.0))
                     .inner_margin(egui::Margin::symmetric(12.0, 6.0))
@@ -1116,8 +1114,8 @@ impl Zen65StudioApp {
                         // One label built from coloured runs, so it sizes to its text in any layout
                         let mut job = egui::text::LayoutJob::default();
                         let fmt = |c: Color32| egui::TextFormat { font_id: FontId::proportional(13.5), color: c, ..Default::default() };
-                        job.append(key_name, 0.0, fmt(TEXT_PRIMARY));
-                        job.append("  →  ", 0.0, fmt(TEXT_MUTED));
+                        job.append(key_name, 0.0, fmt(t().text));
+                        job.append("  →  ", 0.0, fmt(t().muted));
                         job.append(&format_keycode(cur_code), 0.0, fmt(col));
                         ui.label(job).on_hover_text(if changed { format!("Changed. Default: {}", format_keycode(def_code)) } else { "Default".to_owned() });
                     });
@@ -1180,14 +1178,14 @@ impl Zen65StudioApp {
                 }
                 KeySubTab::Combo => {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("1. Hold").color(TEXT_MUTED));
+                        ui.label(RichText::new("1. Hold").color(t().muted));
                         for (bit, name) in [(0x01u8, "Ctrl"), (0x02, "Shift"), (0x04, "Alt"), (0x08, "Win"), (0x10, "Right Ctrl"), (0x20, "Right Shift")] {
                             if ui.add(chip(name, self.combo_mods & bit != 0)).clicked() {
                                 self.combo_mods ^= bit;
                             }
                         }
                         ui.add_space(12.0);
-                        ui.label(RichText::new("2. then pick a key below").color(TEXT_MUTED));
+                        ui.label(RichText::new("2. then pick a key below").color(t().muted));
                     });
                     ui.add_space(8.0);
                     let mods = self.combo_mods;
@@ -1199,7 +1197,7 @@ impl Zen65StudioApp {
                         }
                     }
                     if mods == 0 {
-                        ui.label(RichText::new("Choose at least one modifier first.").color(TEXT_MUTED));
+                        ui.label(RichText::new("Choose at least one modifier first.").color(t().muted));
                     }
                 }
                 KeySubTab::Media => new_code = picker::render(ui, "media", &media, q, cur_code, &|_| true).or(new_code),
@@ -1207,7 +1205,7 @@ impl Zen65StudioApp {
                 KeySubTab::Function => new_code = picker::render(ui, "fn", &func, q, cur_code, &|_| true).or(new_code),
                 KeySubTab::Macro => {
                     if macro_names.is_empty() {
-                        ui.label(RichText::new("No macros yet. Create one in the Macros tab, then assign it here.").color(TEXT_MUTED));
+                        ui.label(RichText::new("No macros yet. Create one in the Macros tab, then assign it here.").color(t().muted));
                     } else {
                         new_code = picker::render(ui, "mac", &mac, q, cur_code, &|_| true).or(new_code);
                     }
@@ -1237,7 +1235,7 @@ impl Zen65StudioApp {
         ui.columns(2, |cols| {
             card().show(&mut cols[0], |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("MACROS").strong().size(11.5).color(TEXT_MUTED));
+                        ui.label(RichText::new("MACROS").strong().size(11.5).color(t().muted));
                         if ui.add(ghost_btn("+ New")).clicked() {
                             let idx = state.macros.len();
                             state.macros.push(MacroItem {
@@ -1346,8 +1344,8 @@ impl Zen65StudioApp {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(title).size(14.5).color(TEXT_PRIMARY));
-                    ui.label(RichText::new(desc).size(12.0).color(TEXT_MUTED));
+                    ui.label(RichText::new(title).size(14.5).color(t().text));
+                    ui.label(RichText::new(desc).size(12.0).color(t().muted));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
             });
@@ -1371,6 +1369,16 @@ impl Zen65StudioApp {
                 section_title(ui, "Theme");
                 ui.add_space(6.0);
                 let prefs = &mut self.prefs;
+                row(ui, "Theme", theme::THEMES[prefs.theme.min(theme::THEMES.len() - 1)].blurb, |ui| {
+                    for (i, th) in theme::THEMES.iter().enumerate().rev() {
+                        if ui.add(chip(th.name, prefs.theme == i)).clicked() && prefs.theme != i {
+                            prefs.theme = i;
+                            theme::set(i);
+                            Self::apply_visuals(ui.ctx());
+                            prefs.save(); // app-only setting, nothing is sent to the keyboard
+                        }
+                    }
+                });
                 row(ui, "Starfield background", "Falling stars behind the app; click to send a shockwave", |ui| {
                     if toggle(ui, &mut prefs.starfield).changed() {
                         prefs.save(); // app-only setting, nothing is sent to the keyboard
@@ -1386,10 +1394,10 @@ impl Zen65StudioApp {
                     debounced = true;
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Fastest").size(11.5).color(TEXT_MUTED));
+                    ui.label(RichText::new("Fastest").size(11.5).color(t().muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(52.0);
-                        ui.label(RichText::new("Most stable").size(11.5).color(TEXT_MUTED));
+                        ui.label(RichText::new("Most stable").size(11.5).color(t().muted));
                     });
                 });
                 ui.add_space(10.0);
@@ -1420,7 +1428,7 @@ impl Zen65StudioApp {
 
     fn render_log_tab(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style())
-            .fill(BG_CARD)
+            .fill(t().key_side)
             .rounding(Rounding::same(8.0))
             .inner_margin(12.0)
             .show(ui, |ui| {
@@ -1439,7 +1447,7 @@ impl Zen65StudioApp {
                             ))
                             .monospace()
                             .size(11.5)
-                            .color(if e.dir == "TX" { ACCENT } else { TEXT_PRIMARY }),
+                            .color(if e.dir == "TX" { t().accent } else { t().text }),
                         );
                     }
                 });
@@ -1548,7 +1556,7 @@ impl eframe::App for Zen65StudioApp {
             for (pos, t) in &self.ripples {
                 let k = ((now - t) / 0.45) as f32;
                 let ease = 1.0 - (1.0 - k).powi(3);
-                p.circle_stroke(*pos, 4.0 + 26.0 * ease, Stroke::new(2.0_f32 * (1.0 - k), ACCENT.gamma_multiply(0.8 * (1.0 - k))));
+                p.circle_stroke(*pos, 4.0 + 26.0 * ease, Stroke::new(2.0_f32 * (1.0 - k), theme::t().accent.gamma_multiply(0.8 * (1.0 - k))));
                 p.circle_filled(*pos, 3.0 + 14.0 * ease, Color32::from_white_alpha((40.0 * (1.0 - k)) as u8));
             }
             ctx.request_repaint();
@@ -1568,21 +1576,29 @@ impl eframe::App for Zen65StudioApp {
 
         self.render_status_bar(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_APP).inner_margin(20.0))
+            .frame(egui::Frame::central_panel(&ctx.style()).fill(t().bg_app).inner_margin(20.0))
             .show(ctx, |ui| {
                 // Soft colour blobs behind the glass panels
                 let r = ui.max_rect().expand(20.0);
                 let bg = ui.painter();
+                let th = t();
                 for (c, center, rad) in [
-                    (ACCENT, r.left_top() + Vec2::new(r.width() * 0.15, 90.0), 260.0),
-                    (CUSTOM_VIOLET, r.right_top() + Vec2::new(-r.width() * 0.12, r.height() * 0.45), 300.0),
-                    (Color32::from_rgb(40, 140, 255), r.left_bottom() + Vec2::new(r.width() * 0.45, -40.0), 280.0),
+                    (th.blobs[0], r.left_top() + Vec2::new(r.width() * 0.15, 90.0), 260.0),
+                    (th.blobs[1], r.right_top() + Vec2::new(-r.width() * 0.12, r.height() * 0.45), 300.0),
+                    (th.blobs[2], r.left_bottom() + Vec2::new(r.width() * 0.45, -40.0), 280.0),
                 ] {
                     // Many faint layers = smooth radial falloff without visible rings
                     for s in 0..40 {
                         let f = s as f32 / 40.0;
-                        bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(0.0035));
+                        bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(th.blob_strength));
                     }
+                }
+                // Static film grain (one 128px noise tile, repeated): texture without any animation cost
+                if th.grain {
+                    let tex = self.grain.get_or_insert_with(|| crate::fx::grain_texture(ctx));
+                    let sr = ctx.screen_rect();
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(sr.width() / 128.0, sr.height() / 128.0));
+                    bg.image(tex.id(), sr, uv, Color32::WHITE);
                 }
 
                 if self.prefs.starfield {
@@ -1595,9 +1611,9 @@ impl eframe::App for Zen65StudioApp {
                 if self.state.is_none() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(120.0);
-                        ui.label(RichText::new("⌨").size(56.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("⌨").size(56.0).color(t().muted));
                         ui.label(RichText::new("Plug in your Zen65 with the USB cable").size(18.0).strong());
-                        ui.label(RichText::new("Wireless (2.4G / Bluetooth) isn't supported for configuration yet.").color(TEXT_MUTED));
+                        ui.label(RichText::new("Wireless (2.4G / Bluetooth) isn't supported for configuration yet.").color(t().muted));
                         ui.add_space(14.0);
                         if ui.add(primary_btn("Try again")).clicked() {
                             self.reconnect_and_read();

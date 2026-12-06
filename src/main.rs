@@ -3,6 +3,7 @@ mod hid_client;
 mod layout;
 mod picker;
 mod protocol;
+mod theme;
 mod ui;
 
 use hid_client::Zen65Client;

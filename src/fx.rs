@@ -246,3 +246,17 @@ pub fn fit_text(p: &Painter, pos: Pos2, align: egui::Align2, text: &str, max_w: 
         }
     }
 }
+
+/// 128x128 monochrome noise tile (film grain), meant to be drawn repeated at low alpha.
+pub fn grain_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let px: Vec<Color32> = (0..128 * 128)
+        .map(|_| {
+            let v = rng.next();
+            // Light and dark specks, very faint: like the Moon Haze swatch's grain
+            if v > 0.5 { Color32::from_white_alpha(((v - 0.5) * 7.0) as u8) } else { Color32::from_black_alpha(((0.5 - v) * 12.0) as u8) }
+        })
+        .collect();
+    let img = egui::ColorImage { size: [128, 128], pixels: px };
+    ctx.load_texture("grain", img, egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR })
+}
