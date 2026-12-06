@@ -1,9 +1,9 @@
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Rounding, Stroke, Vec2};
 
 use crate::hid_client::{DeviceState, Zen65Client};
-use crate::layout::{
-    format_keycode, BASIC_KEYS, FUNCTION_KEYS, LED_MODES, MEDIA_KEYS, MOUSE_KEYS, ZEN65_KEYS,
-};
+use crate::fx::{vgrad, Starfield};
+use crate::layout::{format_keycode, BASIC_KEYS, LED_MODES, MOUSE_KEYS, ZEN65_KEYS};
+use crate::picker;
 use crate::protocol::{KeyboardBackup, MacroAction, MacroItem, LED_COUNT, MATRIX_SLOTS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,19 +130,22 @@ impl egui::Widget for Glass {
         let glow = ACCENT.gamma_multiply(0.18 * on + 0.10 * hov * (1.0 - on));
         p.rect_filled(r.expand(3.0 + hov * 2.0), Rounding::same(13.0), glow);
         // Body: frosted white or accent
-        let body = mix(Color32::from_rgb(40, 43, 56), ACCENT, on);
-        let alpha = egui::lerp(150.0..=235.0, on.max(hov * 0.3)) as u8;
+        let body = mix(Color32::from_rgb(34, 37, 49), ACCENT, on);
+        let alpha = egui::lerp(200.0..=245.0, on.max(hov * 0.3)) as u8;
         p.rect_filled(r, round, Color32::from_rgba_unmultiplied(body.r(), body.g(), body.b(), alpha));
         // Top sheen (upper half lighter)
-        let sheen = Rect::from_min_max(r.min + Vec2::new(1.0, 1.0), Pos2::new(r.max.x - 1.0, r.center().y));
-        p.rect_filled(sheen, Rounding { nw: 9.0, ne: 9.0, sw: 2.0, se: 2.0 }, Color32::from_white_alpha((7.0 + 9.0 * hov) as u8));
+        // Soft gradient sheen (no hard edge in the middle = no glare)
+        let sheen = Rect::from_min_max(r.min + Vec2::new(8.0, 1.0), Pos2::new(r.max.x - 8.0, r.center().y + 2.0));
+        vgrad(p, sheen, Color32::from_white_alpha((6.0 + 6.0 * hov + 4.0 * on) as u8), Color32::TRANSPARENT);
         // Rim: bright top edge, soft border
-        p.rect_stroke(r, round, Stroke::new(1.0_f32, Color32::from_white_alpha((28.0 + 40.0 * hov + 30.0 * on) as u8)));
+        p.rect_stroke(r, round, Stroke::new(1.0_f32, Color32::from_white_alpha((16.0 + 22.0 * hov + 14.0 * on) as u8)));
         p.line_segment(
-            [Pos2::new(r.left() + 8.0, r.top() + 0.5), Pos2::new(r.right() - 8.0, r.top() + 0.5)],
-            Stroke::new(1.0_f32, Color32::from_white_alpha((60.0 + 60.0 * hov) as u8)),
+            [Pos2::new(r.left() + 10.0, r.top() + 0.5), Pos2::new(r.right() - 10.0, r.top() + 0.5)],
+            Stroke::new(1.0_f32, Color32::from_white_alpha((26.0 + 24.0 * hov) as u8)),
         );
         let text_col = mix(TEXT_PRIMARY, Color32::WHITE, on.max(hov));
+        // Slight text shadow keeps labels crisp on the orange fill
+        p.galley(r.center() - galley.size() / 2.0 + Vec2::new(0.0, 1.0), galley.clone(), Color32::from_black_alpha((90.0 * on) as u8));
         p.galley(r.center() - galley.size() / 2.0, galley, text_col);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
@@ -223,6 +226,41 @@ pub struct Zen65StudioApp {
     shown_tab: MainTab,
     tab_changed_at: f64,
     ripples: Vec<(Pos2, f64)>,
+    key_search: String,
+    stars: Starfield,
+    prefs: Prefs,
+    logo: Option<egui::TextureHandle>,
+}
+
+/// Small UI preferences remembered between launches (%APPDATA%\zen65-studio\prefs.json).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Prefs {
+    starfield: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { starfield: true }
+    }
+}
+
+impl Prefs {
+    fn path() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("zen65-studio").join("prefs.json"))
+    }
+    fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    fn save(&self) {
+        if let Some(p) = Self::path() {
+            let _ = std::fs::create_dir_all(p.parent().unwrap());
+            let _ = std::fs::write(p, serde_json::to_string_pretty(self).unwrap_or_default());
+        }
+    }
 }
 
 impl Zen65StudioApp {
@@ -254,12 +292,26 @@ impl Zen65StudioApp {
             shown_tab: MainTab::Light,
             tab_changed_at: 0.0,
             ripples: Vec::new(),
+            key_search: String::new(),
+            stars: Starfield::new(),
+            prefs: Prefs::load(),
+            logo: image::load_from_memory(include_bytes!("../assets/logo-128.png")).ok().map(|i| {
+                let i = i.to_rgba8();
+                let ci = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw());
+                cc.egui_ctx.load_texture("logo", ci, egui::TextureOptions::LINEAR)
+            }),
         };
         app.reconnect_and_read();
         app
     }
 
     fn configure_theme(ctx: &egui::Context) {
+        // Inter (SIL OFL, assets/OFL.txt) for all UI text; egui's bundled fonts stay as fallback for symbols.
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/Inter.ttf")));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+        ctx.set_fonts(fonts);
+
         let mut visuals = egui::Visuals::dark();
         visuals.window_fill = BG_APP;
         visuals.panel_fill = BG_APP;
@@ -461,14 +513,9 @@ impl Zen65StudioApp {
     fn render_header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // Logo mark: small orange keycap + wordmark
-            let (r, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), egui::Sense::hover());
-            ui.painter().rect_filled(r, Rounding::same(8.0), mix(ACCENT, Color32::BLACK, 0.35));
-            ui.painter().rect_filled(
-                Rect::from_min_max(r.min + Vec2::new(3.0, 2.0), r.max - Vec2::new(3.0, 6.0)),
-                Rounding::same(6.0),
-                ACCENT,
-            );
-            ui.painter().text(r.center() - Vec2::new(0.0, 2.0), egui::Align2::CENTER_CENTER, "Z", FontId::proportional(15.0), Color32::WHITE);
+            if let Some(tex) = &self.logo {
+                ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), [40.0, 40.0])));
+            }
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -571,12 +618,14 @@ impl Zen65StudioApp {
 
         let avail_w = ui.available_width();
         let pad = 18.0;
-        let unit = (avail_w - pad * 2.0) / 16.0;
-        let key_h = unit.clamp(36.0, 58.0);
+        // ponytail: cap key size so fullscreen doesn't stretch caps; keyboard is centred instead.
+        let unit = ((avail_w - pad * 2.0) / 16.0).min(60.0);
+        let key_h = unit;
         let gap = 5.0;
         let total_h = 5.0 * key_h + pad * 2.0;
 
-        let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, total_h), egui::Sense::hover());
+        let (row, _) = ui.allocate_exact_size(Vec2::new(avail_w, total_h), egui::Sense::hover());
+        let outer_rect = Rect::from_center_size(row.center(), Vec2::new(unit * 16.0 + pad * 2.0, total_h));
         let painter = ui.painter_at(outer_rect.expand(4.0));
         // Case: drop shadow, body, inner plate
         painter.rect_filled(outer_rect.translate(Vec2::new(0.0, 4.0)), Rounding::same(16.0), Color32::from_black_alpha(90));
@@ -586,7 +635,7 @@ impl Zen65StudioApp {
         // Underglow preview (lighting tab only): approximates the zone colour, not the exact animation.
         let zone = state.function.zones[self.selected_zone];
         let glow_alpha = (zone.brightness_pct() as f32 / 100.0) * 0.85;
-        let lit = show_glow && glow_alpha > 0.02;
+        let lit = show_glow && zone.mode != 0 && glow_alpha > 0.02; // mode 0 = Off
         let time = ui.input(|i| i.time) as f32;
         if lit && zone.colorful {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
@@ -670,6 +719,10 @@ impl Zen65StudioApp {
             if let Some(g) = glow {
                 face_col = mix(face_col, g, if has_led { 0.35 } else { 0.12 * glow_alpha });
             }
+            let overridden = is_custom_key && !show_glow;
+            if overridden {
+                face_col = mix(face_col, CUSTOM_VIOLET, 0.22);
+            }
             if is_selected {
                 face_col = mix(face_col, ACCENT, 0.25);
             }
@@ -681,10 +734,11 @@ impl Zen65StudioApp {
             );
             painter.rect_filled(face, Rounding::same(6.0), face_col);
             // Sheen on the upper half: makes the cap read as slightly concave/glossy
-            painter.rect_filled(
-                Rect::from_min_max(face.min + Vec2::new(1.0, 1.0), Pos2::new(face.max.x - 1.0, face.center().y)),
-                Rounding { nw: 5.0, ne: 5.0, sw: 1.0, se: 1.0 },
-                Color32::from_white_alpha((5.0 + 7.0 * hover_t) as u8),
+            vgrad(
+                &painter,
+                Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
+                Color32::from_white_alpha((9.0 + 8.0 * hover_t) as u8),
+                Color32::TRANSPARENT,
             );
             painter.line_segment(
                 [face.left_top() + Vec2::new(5.0, 0.5), face.right_top() + Vec2::new(-5.0, 0.5)],
@@ -701,9 +755,16 @@ impl Zen65StudioApp {
             let show_bind = bind_label != top_label && bind_label != "—";
             let label_col = if let (Some(g), false) = (glow, has_led) { mix(TEXT_PRIMARY, g, 0.25) } else { TEXT_PRIMARY };
             let size = if top_label.chars().count() <= 2 { 14.0 } else { 11.5 };
+            if overridden {
+                // Changed key: show what it does NOW big, the original key name small in the corner
+                painter.text(face.left_top() + Vec2::new(5.0, 3.0), egui::Align2::LEFT_TOP, top_label, FontId::proportional(9.5), TEXT_MUTED);
+                let bsize = if bind_label.chars().count() <= 2 { 14.0 } else if bind_label.chars().count() > 8 { 9.5 } else { 11.0 };
+                painter.text(face.center() + Vec2::new(0.0, 4.0), egui::Align2::CENTER_CENTER, &bind_label, FontId::proportional(bsize), Color32::from_rgb(226, 216, 255));
+            } else {
             let center = face.center() - Vec2::new(0.0, if show_bind { 6.0 } else { 0.0 });
             painter.text(center, egui::Align2::CENTER_CENTER, top_label, FontId::proportional(size), label_col);
-            if show_bind {
+            }
+            if show_bind && !overridden {
                 painter.text(
                     Pos2::new(face.center().x, face.bottom() - 4.0),
                     egui::Align2::CENTER_BOTTOM,
@@ -766,11 +827,11 @@ impl Zen65StudioApp {
                 ui.add_space(8.0);
                 let cur_mode = state.function.zones[self.selected_zone].mode;
                 let gap = 8.0;
-                let bw = ((ui.available_width() - gap * 3.0) / 4.0).floor();
+                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor();
                 egui::Grid::new("led_modes_grid").spacing([gap, gap]).show(ui, |ui| {
                     for (i, (m_val, m_name)) in LED_MODES.iter().enumerate() {
-                        let label = if *m_val == 0xFD { "Custom" } else { m_name.trim_start_matches("Mode ") };
-                        if ui.add_sized([bw, 36.0], chip(label, cur_mode == *m_val)).on_hover_text(*m_name).clicked() {
+                        let hint = if *m_val == 0xFD { "Mode 22: paint each key yourself".to_owned() } else { format!("Mode {}", m_val + 1) };
+                        if ui.add_sized([bw, 36.0], chip(m_name, cur_mode == *m_val)).on_hover_text(hint).clicked() {
                             if self.sync_all_zones {
                                 for z in &mut state.function.zones {
                                     z.mode = *m_val;
@@ -780,7 +841,7 @@ impl Zen65StudioApp {
                             }
                             trigger_apply_fn = true;
                         }
-                        if (i + 1) % 4 == 0 {
+                        if (i + 1) % 3 == 0 {
                             ui.end_row();
                         }
                     }
@@ -907,6 +968,16 @@ impl Zen65StudioApp {
     }
 
     fn render_keys_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = self.state.as_ref() else { return };
+        let layer = self.active_layer;
+        let changes = (0..MATRIX_SLOTS)
+            .filter(|&s| ZEN65_KEYS.iter().any(|k| k.slot == s) && st.key_layers[layer][s] != st.default_layers[layer][s])
+            .count();
+        let cur_code = st.key_layers[layer][self.selected_slot];
+        let def_code = st.default_layers[layer][self.selected_slot];
+        let key_name = ZEN65_KEYS.iter().find(|k| k.slot == self.selected_slot).map(|k| k.label).unwrap_or("Key");
+        let macro_names: Vec<String> = st.macros.iter().map(|m| m.name.clone()).collect();
+
         ui.horizontal(|ui| {
             section_title(ui, "Layer");
             for l in 0..4usize {
@@ -914,143 +985,136 @@ impl Zen65StudioApp {
                     self.active_layer = l;
                 }
             }
-            ui.add_space(16.0);
-            if let Some(st) = self.state.as_ref() {
-                let cur = format_keycode(st.key_layers[self.active_layer][self.selected_slot]);
-                let def = format_keycode(st.default_layers[self.active_layer][self.selected_slot]);
-                let key_name = ZEN65_KEYS
-                    .iter()
-                    .find(|k| k.slot == self.selected_slot)
-                    .map(|k| k.label)
-                    .unwrap_or("Slot");
-                ui.label(RichText::new(key_name).strong().color(ACCENT));
-                ui.label(RichText::new(format!("= {cur}   (default: {def})")).color(TEXT_MUTED));
-            }
+            ui.add_space(18.0);
+            // Legend: what the coloured labels on the keys mean
+            let dot = |ui: &mut egui::Ui, c: Color32| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.0, c);
+            };
+            dot(ui, ACCENT);
+            ui.label(RichText::new("Built-in function on this layer").size(12.5).color(TEXT_MUTED));
+            ui.add_space(8.0);
+            dot(ui, CUSTOM_VIOLET);
+            ui.label(RichText::new(format!("Changed by you ({changes})")).size(12.5).color(TEXT_MUTED));
         });
 
         ui.add_space(8.0);
         self.render_keyboard_canvas(ui, false, false);
         ui.add_space(12.0);
 
+        // Selected key summary + reset actions
         let mut new_code: Option<[u8; 3]> = None;
         let mut reset_layer = false;
-
-        ui.horizontal(|ui| {
-            for (st, name) in [
-                (KeySubTab::Keyboard, "Keyboard"),
-                (KeySubTab::Combo, "Combo"),
-                (KeySubTab::Media, "Media"),
-                (KeySubTab::Mouse, "Mouse"),
-                (KeySubTab::Function, "Function"),
-                (KeySubTab::Macro, "Macro"),
-            ] {
-                if ui.add(chip(name, self.key_subtab == st)).clicked() {
-                    self.key_subtab = st;
+        card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Selected").size(12.0).color(TEXT_MUTED));
+                ui.label(RichText::new(key_name).size(16.0).strong().color(TEXT_PRIMARY));
+                ui.label(RichText::new("→").size(16.0).color(TEXT_MUTED));
+                let changed = cur_code != def_code;
+                ui.label(RichText::new(format_keycode(cur_code)).size(16.0).strong().color(if changed { CUSTOM_VIOLET } else { ACCENT }));
+                if changed {
+                    ui.label(RichText::new(format!("changed · default is {}", format_keycode(def_code))).size(12.5).color(CUSTOM_VIOLET));
+                } else {
+                    ui.label(RichText::new("default").size(12.5).color(TEXT_MUTED));
                 }
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(ghost_btn("Reset layer")).clicked() {
-                    reset_layer = true;
-                }
-                if ui.add(ghost_btn("Reset key")).clicked() {
-                    if let Some(s) = self.state.as_ref() {
-                        new_code = Some(s.default_layers[self.active_layer][self.selected_slot]);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(ghost_btn(&format!("Reset all FN{layer}"))).on_hover_text("Restore every key on this layer to its default").clicked() {
+                        reset_layer = true;
                     }
-                }
-            });
-        });
-
-        ui.add_space(8.0);
-        card()
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                egui::ScrollArea::vertical().max_height(210.0).show(ui, |ui| match self.key_subtab {
-                    KeySubTab::Keyboard => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, code) in BASIC_KEYS {
-                                if ui.add_sized([68.0, 26.0], ghost_btn(label)).clicked() {
-                                    new_code = Some(*code);
-                                }
-                            }
-                        });
-                    }
-                    KeySubTab::Combo => {
-                        ui.horizontal(|ui| {
-                            ui.label("Modifiers:");
-                            for (bit, name) in [
-                                (0x01u8, "LCtrl"),
-                                (0x02, "LShift"),
-                                (0x04, "LAlt"),
-                                (0x08, "LWin"),
-                                (0x10, "RCtrl"),
-                                (0x20, "RShift"),
-                            ] {
-                                let mut on = (self.combo_mods & bit) != 0;
-                                if ui.checkbox(&mut on, name).changed() {
-                                    if on {
-                                        self.combo_mods |= bit;
-                                    } else {
-                                        self.combo_mods &= !bit;
-                                    }
-                                }
-                            }
-                        });
-                        ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, code) in BASIC_KEYS.iter().filter(|(_, c)| c[1] == 0 && c[2] != 0) {
-                                if ui.add_sized([62.0, 26.0], ghost_btn(label)).clicked() {
-                                    new_code = Some([0x10, self.combo_mods, code[2]]);
-                                }
-                            }
-                        });
-                    }
-                    KeySubTab::Media => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, code) in MEDIA_KEYS {
-                                if ui.add_sized([96.0, 28.0], ghost_btn(label)).clicked() {
-                                    new_code = Some(*code);
-                                }
-                            }
-                        });
-                    }
-                    KeySubTab::Mouse => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, code) in MOUSE_KEYS {
-                                if ui.add_sized([110.0, 28.0], ghost_btn(label)).clicked() {
-                                    new_code = Some(*code);
-                                }
-                            }
-                        });
-                    }
-                    KeySubTab::Function => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, code) in FUNCTION_KEYS {
-                                if ui.add_sized([92.0, 28.0], ghost_btn(label)).clicked() {
-                                    new_code = Some(*code);
-                                }
-                            }
-                        });
-                    }
-                    KeySubTab::Macro => {
-                        let count = self.state.as_ref().map(|s| s.macros.len()).unwrap_or(0);
-                        if count == 0 {
-                            ui.label("No macros defined yet. Create one in the Macro tab.");
-                        } else {
-                            ui.horizontal_wrapped(|ui| {
-                                for i in 0..count {
-                                    if ui
-                                        .add_sized([90.0, 28.0], ghost_btn(&format!("Macro M{i}")))
-                                        .clicked()
-                                    {
-                                        new_code = Some([0x60, 0x00, i as u8]);
-                                    }
-                                }
-                            });
-                        }
+                    if ui.add_enabled(changed, ghost_btn("Reset this key")).clicked() {
+                        new_code = Some(def_code);
                     }
                 });
             });
+        });
+        ui.add_space(10.0);
+
+        // Picker sources
+        let kb = picker::keyboard();
+        let media = picker::media();
+        let func = picker::function();
+        let mac = picker::macros(&macro_names);
+        let mouse_sec = vec![picker::Section {
+            title: "",
+            keys: MOUSE_KEYS
+                .iter()
+                .map(|(l, c)| picker::PadKey { label: l.trim_start_matches("Mouse ").to_owned(), code: *c, x: 0.0, y: 0.0, w: 1.0, keywords: "mouse click button" })
+                .collect(),
+        }];
+        let q = self.key_search.clone();
+
+        ui.horizontal(|ui| {
+            for (sub, name, secs) in [
+                (KeySubTab::Keyboard, "Keyboard", &kb),
+                (KeySubTab::Combo, "Shortcut", &kb),
+                (KeySubTab::Media, "Media", &media),
+                (KeySubTab::Mouse, "Mouse", &mouse_sec),
+                (KeySubTab::Function, "Keyboard functions", &func),
+                (KeySubTab::Macro, "Macros", &mac),
+            ] {
+                let label = if q.trim().is_empty() { name.to_owned() } else { format!("{name}  {}", picker::count_matches(secs, &q)) };
+                if ui.add(chip(&label, self.key_subtab == sub)).clicked() {
+                    self.key_subtab = sub;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.key_search.is_empty() && ui.add(ghost_btn("✕")).clicked() {
+                    self.key_search.clear();
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.key_search)
+                        .hint_text("🔍  Search keys — e.g. vol, f5, play, bluetooth")
+                        .desired_width(300.0)
+                        .margin(Vec2::new(10.0, 7.0)),
+                );
+            });
+        });
+        ui.add_space(8.0);
+
+        card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let q = q.as_str();
+            match self.key_subtab {
+                KeySubTab::Keyboard => {
+                    new_code = picker::render(ui, "kb", &kb, q, cur_code, &|_| true).or(new_code);
+                }
+                KeySubTab::Combo => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("1. Hold").color(TEXT_MUTED));
+                        for (bit, name) in [(0x01u8, "Ctrl"), (0x02, "Shift"), (0x04, "Alt"), (0x08, "Win"), (0x10, "Right Ctrl"), (0x20, "Right Shift")] {
+                            if ui.add(chip(name, self.combo_mods & bit != 0)).clicked() {
+                                self.combo_mods ^= bit;
+                            }
+                        }
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("2. then pick a key below").color(TEXT_MUTED));
+                    });
+                    ui.add_space(8.0);
+                    let mods = self.combo_mods;
+                    let current = if cur_code[0] == 0x10 && cur_code[1] == mods { [0x10, 0, cur_code[2]] } else { [0xFF; 3] };
+                    // Only plain keys can be combined with modifiers
+                    if let Some(c) = picker::render(ui, "combo", &kb, q, current, &|k| k.code[1] == 0 && k.code[2] != 0) {
+                        if mods != 0 {
+                            new_code = Some([0x10, mods, c[2]]);
+                        }
+                    }
+                    if mods == 0 {
+                        ui.label(RichText::new("Choose at least one modifier first.").color(TEXT_MUTED));
+                    }
+                }
+                KeySubTab::Media => new_code = picker::render(ui, "media", &media, q, cur_code, &|_| true).or(new_code),
+                KeySubTab::Mouse => new_code = picker::mouse(ui, q, cur_code).or(new_code),
+                KeySubTab::Function => new_code = picker::render(ui, "fn", &func, q, cur_code, &|_| true).or(new_code),
+                KeySubTab::Macro => {
+                    if macro_names.is_empty() {
+                        ui.label(RichText::new("No macros yet. Create one in the Macros tab, then assign it here.").color(TEXT_MUTED));
+                    } else {
+                        new_code = picker::render(ui, "mac", &mac, q, cur_code, &|_| true).or(new_code);
+                    }
+                }
+            }
+        });
 
         if reset_layer {
             if let Some(st) = self.state.as_mut() {
@@ -1202,6 +1266,17 @@ impl Zen65StudioApp {
                 row(ui, "Win lock", "Disable the Windows key (good for gaming)", |ui| trigger |= toggle(ui, &mut f.win_lock).changed());
                 row(ui, "WASD ↔ arrows", "Use WASD as arrow keys", |ui| trigger |= toggle(ui, &mut f.wasd_swap).changed());
                 row(ui, "Full N-key rollover", "Every key registers, even many at once", |ui| trigger |= toggle(ui, &mut f.anti_ghosting).changed());
+            });
+            cols[0].add_space(12.0);
+            card().show(&mut cols[0], |ui| {
+                section_title(ui, "Theme");
+                ui.add_space(6.0);
+                let prefs = &mut self.prefs;
+                row(ui, "Starfield background", "Falling stars behind the app; click to send a shockwave", |ui| {
+                    if toggle(ui, &mut prefs.starfield).changed() {
+                        prefs.save(); // app-only setting, nothing is sent to the keyboard
+                    }
+                });
             });
             card().show(&mut cols[1], |ui| {
                 section_title(ui, "Response & power");
@@ -1361,9 +1436,12 @@ impl eframe::App for Zen65StudioApp {
             self.held_mods = 0;
         }
 
-        // Click ripple
+        // Click ripple (+ shockwave that pushes the stars away)
         if let Some(pos) = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
             self.ripples.push((pos, now));
+            if self.prefs.starfield {
+                self.stars.shockwave(pos, now);
+            }
         }
         self.ripples.retain(|(_, t)| now - t < 0.45);
         if !self.ripples.is_empty() {
@@ -1406,6 +1484,11 @@ impl eframe::App for Zen65StudioApp {
                         let f = s as f32 / 40.0;
                         bg.circle_filled(center, rad * (1.0 - f * 0.95), c.gamma_multiply(0.0035));
                     }
+                }
+
+                if self.prefs.starfield {
+                    self.stars.update_and_paint(ui.painter(), ctx.screen_rect(), now);
+                    crate::fx::keep_animating(ctx);
                 }
 
                 self.render_header(ui);

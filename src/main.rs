@@ -1,5 +1,7 @@
+mod fx;
 mod hid_client;
 mod layout;
+mod picker;
 mod protocol;
 mod ui;
 
@@ -163,8 +165,16 @@ fn main() -> eframe::Result<()> {
         .and_then(|i| args.get(i + 1))
         .map(std::path::PathBuf::from);
 
+    let icon = image::load_from_memory(include_bytes!("../assets/logo-256.png")).ok().map(|i| {
+        let i = i.to_rgba8();
+        eframe::egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+    });
+    let mut viewport = eframe::egui::ViewportBuilder::default();
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
+        viewport: viewport
             .with_inner_size([1120.0, 900.0])
             .with_min_inner_size([960.0, 700.0])
             .with_title("Zen65 Studio"),

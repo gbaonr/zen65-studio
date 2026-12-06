@@ -1,0 +1,203 @@
+//! Visual effects: animated starfield background with shooting stars and click shockwaves,
+//! plus a small vertical-gradient helper used for glass sheens.
+
+use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Stroke, Vec2};
+
+/// Tiny xorshift RNG (ponytail: no `rand` dependency for decorative randomness).
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.next()
+    }
+}
+
+struct Star {
+    p: Pos2,
+    v: Vec2,
+    base_v: Vec2,
+    r: f32,
+    phase: f32,
+    tint: Color32,
+}
+
+struct Meteor {
+    p: Pos2,
+    v: Vec2,
+    life: f32,
+    max_life: f32,
+}
+
+struct Shock {
+    c: Pos2,
+    t: f64,
+}
+
+pub struct Starfield {
+    rng: Rng,
+    stars: Vec<Star>,
+    meteors: Vec<Meteor>,
+    shocks: Vec<Shock>,
+    area: Rect,
+    next_meteor: f64,
+    last_t: f64,
+}
+
+const STAR_COUNT: usize = 170;
+const SHOCK_RADIUS: f32 = 280.0;
+const SHOCK_FORCE: f32 = 1100.0;
+const SHOCK_LIFE: f64 = 0.7;
+
+impl Starfield {
+    pub fn new() -> Self {
+        Self {
+            rng: Rng(0x9E37_79B9_7F4A_7C15),
+            stars: Vec::new(),
+            meteors: Vec::new(),
+            shocks: Vec::new(),
+            area: Rect::NOTHING,
+            next_meteor: 1.0,
+            last_t: 0.0,
+        }
+    }
+
+    fn spawn_star(&mut self, area: Rect, anywhere: bool) -> Star {
+        let depth = self.rng.next(); // 0 = far, 1 = near
+        let speed = 6.0 + 26.0 * depth;
+        let base_v = Vec2::new(self.rng.range(-3.0, 3.0), speed);
+        let tints = [
+            Color32::from_rgb(255, 255, 255),
+            Color32::from_rgb(200, 215, 255),
+            Color32::from_rgb(255, 214, 180),
+            Color32::from_rgb(210, 190, 255),
+        ];
+        let tint = tints[(self.rng.next() * tints.len() as f32) as usize % tints.len()];
+        let y = if anywhere { self.rng.range(area.top(), area.bottom()) } else { area.top() - 4.0 };
+        Star {
+            p: Pos2::new(self.rng.range(area.left(), area.right()), y),
+            v: base_v,
+            base_v,
+            r: 0.5 + 1.4 * depth * depth + self.rng.next() * 0.3,
+            phase: self.rng.range(0.0, std::f32::consts::TAU),
+            tint,
+        }
+    }
+
+    /// A click (or any impulse) at `c`: pushes nearby stars outward.
+    pub fn shockwave(&mut self, c: Pos2, now: f64) {
+        for s in &mut self.stars {
+            let d = s.p - c;
+            let dist = d.length().max(1.0);
+            if dist < SHOCK_RADIUS {
+                let k = 1.0 - dist / SHOCK_RADIUS;
+                s.v += d / dist * SHOCK_FORCE * k * k;
+            }
+        }
+        for m in &mut self.meteors {
+            let d = m.p - c;
+            let dist = d.length().max(1.0);
+            if dist < SHOCK_RADIUS {
+                m.v += d / dist * SHOCK_FORCE * 0.6 * (1.0 - dist / SHOCK_RADIUS);
+            }
+        }
+        self.shocks.push(Shock { c, t: now });
+    }
+
+    /// Advance the simulation and paint it. Call once per frame, behind everything else.
+    pub fn update_and_paint(&mut self, painter: &Painter, area: Rect, now: f64) {
+        if self.area != area || self.stars.is_empty() {
+            self.area = area;
+            self.stars.clear();
+            for _ in 0..STAR_COUNT {
+                let s = self.spawn_star(area, true);
+                self.stars.push(s);
+            }
+        }
+        let dt = ((now - self.last_t) as f32).clamp(0.0, 0.05);
+        self.last_t = now;
+        let t = now as f32;
+
+        // Stars: ease back to their drift velocity, move, recycle when off-screen
+        let ease = (dt * 1.6).min(1.0);
+        for i in 0..self.stars.len() {
+            let s = &mut self.stars[i];
+            s.v += (s.base_v - s.v) * ease;
+            s.p += s.v * dt;
+            let out = !area.expand(20.0).contains(s.p);
+            if out {
+                self.stars[i] = self.spawn_star(area, false);
+            }
+        }
+        for s in &self.stars {
+            let tw = 0.55 + 0.45 * (t * (0.8 + s.r) + s.phase).sin();
+            let a = (tw * (0.35 + 0.4 * s.r)).clamp(0.0, 1.0);
+            if s.r > 1.3 {
+                painter.circle_filled(s.p, s.r * 3.0, s.tint.gamma_multiply(a * 0.08));
+            }
+            painter.circle_filled(s.p, s.r, s.tint.gamma_multiply(a));
+        }
+
+        // Shooting stars ("sao rơi")
+        if now >= self.next_meteor {
+            self.next_meteor = now + self.rng.range(1.2, 3.5) as f64;
+            let speed = self.rng.range(520.0, 820.0);
+            let ang = self.rng.range(0.55, 0.9); // radians below horizontal, falling left→right
+            let life = self.rng.range(0.8, 1.4);
+            let p = Pos2::new(self.rng.range(area.left() - 100.0, area.right() * 0.8), self.rng.range(area.top() - 40.0, area.center().y));
+            self.meteors.push(Meteor { p, v: Vec2::new(ang.cos(), ang.sin()) * speed, life, max_life: life });
+        }
+        self.meteors.retain(|m| m.life > 0.0);
+        for m in &mut self.meteors {
+            m.life -= dt;
+            m.p += m.v * dt;
+            let k = (m.life / m.max_life).clamp(0.0, 1.0);
+            let fade = (k * (1.0 - k) * 4.0).min(1.0); // fade in and out
+            let dir = m.v.normalized();
+            let len = 110.0;
+            // Trail: segments getting thinner/dimmer toward the tail
+            for seg in 0..10 {
+                let a0 = seg as f32 / 10.0;
+                let a1 = (seg + 1) as f32 / 10.0;
+                let p0 = m.p - dir * len * a0;
+                let p1 = m.p - dir * len * a1;
+                let alpha = fade * (1.0 - a0) * 0.9;
+                painter.line_segment([p0, p1], Stroke::new(2.2 * (1.0 - a0) + 0.3, Color32::from_rgb(255, 230, 205).gamma_multiply(alpha)));
+            }
+            painter.circle_filled(m.p, 6.0, Color32::from_rgb(255, 170, 110).gamma_multiply(0.15 * fade));
+            painter.circle_filled(m.p, 1.8, Color32::WHITE.gamma_multiply(fade));
+        }
+
+        // Shockwave rings
+        self.shocks.retain(|s| now - s.t < SHOCK_LIFE);
+        for s in &self.shocks {
+            let k = ((now - s.t) / SHOCK_LIFE) as f32;
+            let e = 1.0 - (1.0 - k).powi(3);
+            let r = 8.0 + (SHOCK_RADIUS * 0.75) * e;
+            painter.circle_stroke(s.c, r, Stroke::new(3.0 * (1.0 - k) + 0.5, Color32::from_rgb(255, 140, 70).gamma_multiply(0.55 * (1.0 - k))));
+            painter.circle_stroke(s.c, r * 0.7, Stroke::new(1.5 * (1.0 - k), Color32::from_rgb(190, 160, 255).gamma_multiply(0.35 * (1.0 - k))));
+            painter.circle_filled(s.c, 4.0 + 10.0 * e, Color32::WHITE.gamma_multiply(0.18 * (1.0 - k)));
+        }
+    }
+}
+
+/// Fill `r` with a vertical gradient (no rounding: callers inset it from rounded corners).
+pub fn vgrad(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
+    let mut m = Mesh::default();
+    m.colored_vertex(r.left_top(), top);
+    m.colored_vertex(r.right_top(), top);
+    m.colored_vertex(r.left_bottom(), bottom);
+    m.colored_vertex(r.right_bottom(), bottom);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 3, 2);
+    p.add(m);
+}
+
+/// Keep egui ticking for the animated background (~60 fps).
+pub fn keep_animating(ctx: &egui::Context) {
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+}
