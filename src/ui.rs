@@ -1031,23 +1031,36 @@ impl Zen65StudioApp {
                 });
                 ui.add_space(6.0);
 
-                ui.horizontal(|ui| {
-                    section_title(ui, "Color");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if toggle(ui, &mut zone.colorful).changed() {
-                            trigger_apply_fn = true;
-                        }
-                        ui.label(RichText::new("Rainbow").size(12.5).color(t().muted));
-                    });
-                });
+                section_title(ui, "Color");
                 ui.add_space(4.0);
-                ui.add_enabled_ui(!zone.colorful, |ui| {
+                {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
+                        // First swatch = rainbow (the effect's own colours); any other swatch = one fixed colour
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::click());
+                        let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
+                        if zone.colorful {
+                            ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, Color32::WHITE));
+                        }
+                        let rad = 11.0 + hov * 1.5;
+                        let mut m = egui::Mesh::default();
+                        m.colored_vertex(r.center(), Color32::from_gray(235));
+                        for i in 0..=36 {
+                            let a = i as f32 / 36.0;
+                            m.colored_vertex(r.center() + Vec2::angled(a * std::f32::consts::TAU) * rad, egui::ecolor::Hsva::new(a, 0.85, 1.0, 1.0).into());
+                            if i > 0 {
+                                m.add_triangle(0, i, i + 1);
+                            }
+                        }
+                        ui.painter().add(m);
+                        if resp.on_hover_text("Rainbow: the effect's own colours").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !zone.colorful {
+                            zone.colorful = true;
+                            trigger_apply_fn = true;
+                        }
                         for sw in SWATCHES {
                             let c = Color32::from_rgb(sw[0], sw[1], sw[2]);
                             let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::click());
-                            let selected = [zone.r, zone.g, zone.b] == *sw;
+                            let selected = !zone.colorful && [zone.r, zone.g, zone.b] == *sw;
                             let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
                             if selected {
                                 ui.painter().circle_stroke(r.center(), 15.5, Stroke::new(2.0_f32, Color32::WHITE));
@@ -1057,6 +1070,7 @@ impl Zen65StudioApp {
                                 zone.r = sw[0];
                                 zone.g = sw[1];
                                 zone.b = sw[2];
+                                zone.colorful = false;
                                 self.paint_color = *sw;
                                 trigger_apply_fn = true;
                             }
@@ -1064,12 +1078,14 @@ impl Zen65StudioApp {
                         let mut rgb = [zone.r, zone.g, zone.b];
                         if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Pick any colour").changed() {
                             [zone.r, zone.g, zone.b] = rgb;
+                            zone.colorful = false;
                             self.paint_color = rgb;
                             trigger_debounced = true;
                         }
-                        ui.label(RichText::new(format!("#{:02X}{:02X}{:02X}", zone.r, zone.g, zone.b)).monospace().size(12.0).color(t().muted));
+                        let hex = if zone.colorful { "Rainbow".to_owned() } else { format!("#{:02X}{:02X}{:02X}", zone.r, zone.g, zone.b) };
+                        ui.label(RichText::new(hex).monospace().size(12.0).color(t().muted));
                     });
-                });
+                }
 
                 if self.sync_all_zones {
                     for z in &mut state.function.zones {
@@ -1567,12 +1583,12 @@ impl eframe::App for Zen65StudioApp {
             }
         }
         // Keyboard-side changes (Fn + key: effect, brightness, speed, Win lock…) aren't pushed to us,
-        // so re-read the 64-byte settings block about once a second (read-only, same read as on startup).
+        // so re-read the 64-byte settings block 4× a second (read-only, same read as on startup).
         // ponytail: polling; switch to device notifications if the firmware ever sends them.
         if self.snap_dir.is_none()
             && self.pending_apply.is_none()
-            && self.last_sync.elapsed() >= std::time::Duration::from_millis(1000)
-            && self.last_write.elapsed() >= std::time::Duration::from_millis(1500)
+            && self.last_sync.elapsed() >= std::time::Duration::from_millis(250)
+            && self.last_write.elapsed() >= std::time::Duration::from_millis(800)
             && !ctx.input(|i| i.pointer.any_down())
         {
             self.last_sync = std::time::Instant::now();
@@ -1585,7 +1601,7 @@ impl eframe::App for Zen65StudioApp {
                 }
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
         // ponytail: packet log is a dev tool, hidden behind F12 instead of a tab.
         if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
             self.tab = if self.tab == MainTab::Log { MainTab::Light } else { MainTab::Log };
