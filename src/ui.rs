@@ -642,17 +642,39 @@ impl Zen65StudioApp {
         self.set_ok(format!("Restored keyboard config from {label}."));
     }
 
+    /// One header row: ☰ menu (reload/undo/backup/restore), logo + status, and the section tabs.
     fn render_header(&mut self, ui: &mut egui::Ui) {
-        let flat = t().flat;
         ui.horizontal(|ui| {
-            if flat {
-                ui.label(RichText::new(self.tab_title()).size(22.0).color(t().text));
+            // ☰ menu: the rarely used file/device actions, shown only when opened
+            let menu = ui.add_sized([40.0, 40.0], ghost_btn("☰")).on_hover_text("Menu: reload, undo, backup, restore");
+            let popup_id = ui.make_persistent_id("main_menu");
+            if menu.clicked() {
+                ui.memory_mut(|m| m.toggle_popup(popup_id));
             }
-            // Logo mark: small orange keycap + wordmark
-            if let Some(tex) = self.logo.as_ref().filter(|_| !flat) {
+            egui::popup::popup_below_widget(ui, popup_id, &menu, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                ui.set_min_width(220.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let item = |ui: &mut egui::Ui, text: &str, tip: &str| ui.add_sized([ui.available_width(), 34.0], ghost_btn(text)).on_hover_text(tip).clicked();
+                if item(ui, "⟳  Reload", "Read the config again from the keyboard") {
+                    self.refresh_from_keyboard();
+                }
+                if self.initial_backup.is_some() && item(ui, "↺  Undo all", "Restore the config the keyboard had when this app opened") {
+                    if let Some(b) = self.initial_backup.clone() {
+                        self.restore_from_backup(b, "initial session snapshot");
+                    }
+                }
+                if item(ui, "⬇  Backup…", "Save the keyboard's current config to a file") {
+                    self.save_backup_dialog();
+                }
+                if item(ui, "⬆  Restore…", "Load a backup file and write it to the keyboard") {
+                    self.restore_backup_dialog();
+                }
+            });
+            ui.add_space(6.0);
+
+            if let Some(tex) = &self.logo {
                 ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), [40.0, 40.0])));
             }
-            if !flat {
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -663,129 +685,36 @@ impl Zen65StudioApp {
                 };
                 ui.label(RichText::new(txt).size(11.5).color(col));
             });
-            }
 
+            // Section tabs, right-aligned in the same row; a glass pill slides to the active one
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(ghost_btn("Restore…")).on_hover_text("Load a backup file and write it to the keyboard").clicked() {
-                    self.restore_backup_dialog();
-                }
-                if ui.add(ghost_btn("Backup…")).on_hover_text("Save the keyboard's current config to a file").clicked() {
-                    self.save_backup_dialog();
-                }
-                if self.initial_backup.is_some()
-                    && ui
-                        .add(ghost_btn("↺ Undo all"))
-                        .on_hover_text("Restore the config the keyboard had when this app opened")
-                        .clicked()
-                {
-                    if let Some(b) = self.initial_backup.clone() {
-                        self.restore_from_backup(b, "initial session snapshot");
+                let tabs = [
+                    (MainTab::Light, "💡  Lighting"),
+                    (MainTab::Keys, "⌨  Keys & Layers"),
+                    (MainTab::Macro, "⏺  Macros"),
+                    (MainTab::Other, "⚙  Settings"),
+                ];
+                let (tw, th, pad) = (138.0, 36.0, 4.0);
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0), egui::Sense::hover());
+                let p = ui.painter();
+                p.rect(bar, Rounding::same(14.0), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
+                let idx = tabs.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0) as f32;
+                let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
+                let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
+                paint_glass(p, pill, 10.0, 1.0, 0.0);
+                for (i, (tab, label)) in tabs.iter().enumerate() {
+                    let r = Rect::from_min_size(bar.min + Vec2::new(pad + i as f32 * tw, pad), Vec2::new(tw, th));
+                    let resp = ui.interact(r, egui::Id::new(("tab", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let near = 1.0 - (x - i as f32).abs().min(1.0);
+                    let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
+                    let col = mix(mix(t().muted, t().text, hov), t().act_text, near);
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, FontId::new(13.5, egui::FontFamily::Name("strong".into())), col);
+                    if resp.clicked() {
+                        self.tab = *tab;
                     }
-                }
-                if ui.add(ghost_btn("⟳ Reload")).on_hover_text("Read the config again from the keyboard").clicked() {
-                    self.refresh_from_keyboard();
                 }
             });
         });
-
-        if flat {
-            return;
-        }
-        ui.add_space(12.0);
-        // Segmented tab bar
-        // Tab bar with a glass pill that slides to the active tab.
-        let tabs = [
-            (MainTab::Light, "💡  Lighting"),
-            (MainTab::Keys, "⌨  Keys & Layers"),
-            (MainTab::Macro, "⏺  Macros"),
-            (MainTab::Other, "⚙  Settings"),
-        ];
-        let (tw, th, pad) = (150.0, 36.0, 4.0);
-        let bar_size = Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0);
-        let (bar, _) = ui.allocate_exact_size(bar_size, egui::Sense::hover());
-        let p = ui.painter();
-        p.rect(bar, Rounding::same(14.0), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
-        let idx = tabs.iter().position(|(t, _)| *t == self.tab).unwrap_or(0) as f32;
-        let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
-        let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
-        paint_glass(p, pill, 10.0, 1.0, 0.0);
-        for (i, (t, label)) in tabs.iter().enumerate() {
-            let r = Rect::from_min_size(bar.min + Vec2::new(pad + i as f32 * tw, pad), Vec2::new(tw, th));
-            let resp = ui.interact(r, egui::Id::new(("tab", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let near = 1.0 - (x - i as f32).abs().min(1.0);
-            let hov = ui.ctx().animate_bool(resp.id, resp.hovered());
-            let col = mix(mix(theme::t().muted, theme::t().text, hov), theme::t().act_text, near);
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, FontId::proportional(14.0), col);
-            if resp.clicked() {
-                self.tab = *t;
-            }
-        }
-    }
-
-    fn tab_title(&self) -> &'static str {
-        match self.tab {
-            MainTab::Light => "Lighting",
-            MainTab::Keys => "Keys & Layers",
-            MainTab::Macro => "Macros",
-            MainTab::Other => "Settings",
-            MainTab::Log => "Log",
-        }
-    }
-
-    /// Flat themes: vertical navigation on the left (logo, connection, sections).
-    fn render_sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("nav")
-            .exact_width(212.0)
-            .resizable(false)
-            .frame(egui::Frame::none().fill(t().bg_deep).inner_margin(egui::Margin { left: 16.0, right: 16.0, top: 22.0, bottom: 16.0 }))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(tex) = &self.logo {
-                        ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), [32.0, 32.0])));
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new("Zen65 Studio").size(15.5).strong().color(t().text));
-                        let (txt, col) = match &self.state {
-                            Some(st) => (format!("Connected · FW {:04X}", st.basic_info.fw_rev), t().muted),
-                            None => ("Not connected".to_owned(), ERR_RED),
-                        };
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 3.0, if self.state.is_some() { OK_GREEN } else { ERR_RED });
-                            ui.label(RichText::new(txt).size(11.0).color(col));
-                        });
-                    });
-                });
-                ui.add_space(28.0);
-                ui.label(RichText::new("CONFIGURE").size(10.5).color(t().muted));
-                ui.add_space(6.0);
-                for (tab, icon, label) in [
-                    (MainTab::Light, "💡", "Lighting"),
-                    (MainTab::Keys, "⌨", "Keys & Layers"),
-                    (MainTab::Macro, "⏺", "Macros"),
-                    (MainTab::Other, "⚙", "Settings"),
-                ] {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), egui::Sense::click());
-                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let on = ui.ctx().animate_bool(resp.id.with("on"), self.tab == tab);
-                    let hov = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                    let p = ui.painter();
-                    p.rect_filled(r, Rounding::same(8.0), t().card_fill.gamma_multiply((0.6 * hov).max(on)));
-                    if on > 0.01 {
-                        let bar = Rect::from_min_size(Pos2::new(r.left(), r.center().y - 9.0 * on), Vec2::new(3.0, 18.0 * on));
-                        p.rect_filled(bar, Rounding::same(1.5), t().accent);
-                    }
-                    let col = mix(mix(t().muted, t().text, hov), t().act_text, on);
-                    p.text(Pos2::new(r.left() + 18.0, r.center().y), egui::Align2::LEFT_CENTER, icon, FontId::proportional(14.0), col);
-                    p.text(Pos2::new(r.left() + 44.0, r.center().y), egui::Align2::LEFT_CENTER, label, FontId::new(14.0, egui::FontFamily::Name("strong".into())), col);
-                    if resp.clicked() {
-                        self.tab = tab;
-                    }
-                    ui.add_space(2.0);
-                }
-            });
     }
 
     fn render_status_bar(&mut self, ctx: &egui::Context) {
@@ -1668,9 +1597,6 @@ impl eframe::App for Zen65StudioApp {
         }
 
         self.render_status_bar(ctx);
-        if t().flat {
-            self.render_sidebar(ctx);
-        }
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(t().bg_app).inner_margin(20.0))
             .show(ctx, |ui| {
