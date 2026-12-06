@@ -98,7 +98,7 @@ struct Glass {
 
 impl egui::Widget for Glass {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let font = FontId::proportional(13.5);
+        let font = FontId::new(13.5, egui::FontFamily::Name("strong".into()));
         let galley = ui.painter().layout_no_wrap(self.text.clone(), font, Color32::WHITE);
         let want = galley.size() + Vec2::new(28.0, 14.0);
         let mut size = Vec2::new(want.x.max(ui.spacing().interact_size.x), want.y.max(32.0));
@@ -125,10 +125,7 @@ impl egui::Widget for Glass {
         let r = rect.shrink(down * 1.0).translate(Vec2::new(0.0, down * 1.0 - hov * (1.0 - down) * 1.0));
         let p = ui.painter();
         paint_glass(p, r, 10.0, on, hov);
-        let text_col = mix(mix(Color32::from_rgb(214, 219, 232), Color32::WHITE, hov), Color32::WHITE, on);
-        if on > 0.01 {
-            p.galley(r.center() - galley.size() / 2.0 + Vec2::new(0.0, 1.0), galley.clone(), Color32::from_black_alpha((70.0 * on) as u8));
-        }
+        let text_col = mix(mix(Color32::from_rgb(196, 202, 218), Color32::from_rgb(236, 239, 246), hov), Color32::from_rgb(255, 222, 198), on);
         p.galley(r.center() - galley.size() / 2.0, galley, text_col);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
@@ -141,22 +138,23 @@ fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
     let round = Rounding::same(radius);
     p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
     if on > 0.01 {
-        p.add(Shadow { offset: Vec2::new(0.0, 4.0), blur: 18.0, spread: 0.0, color: ACCENT.gamma_multiply(0.38 * on) }.as_shape(r, round));
+        p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 14.0, spread: 0.0, color: ACCENT.gamma_multiply(0.16 * on) }.as_shape(r, round));
     }
-    // Ghost body: dim frosted slate; accent body: warm orange, lighter at the top
+    // Ghost body: dim frosted slate. Active body: the same dark glass tinted with ember orange
+    // (not a solid orange fill: that glared and made the text hard to read).
     let g_top = Color32::from_rgba_unmultiplied(62, 67, 88, (150.0 + 40.0 * hov) as u8);
     let g_bot = Color32::from_rgba_unmultiplied(28, 30, 41, 215);
-    let a_top = Color32::from_rgb(255, 142, 76);
-    let a_bot = Color32::from_rgb(222, 82, 22);
+    let a_top = Color32::from_rgba_unmultiplied(128, 62, 30, (225.0 + 20.0 * hov) as u8);
+    let a_bot = Color32::from_rgba_unmultiplied(66, 32, 20, 235);
     crate::fx::rounded_vgrad(p, r, round, g_top.lerp_to_gamma(a_top, on), g_bot.lerp_to_gamma(a_bot, on));
     // Inner highlight: a thin glossy line just inside the top edge
-    let hl = egui::lerp(34.0..=110.0, on) + 26.0 * hov;
+    let hl = egui::lerp(34.0..=60.0, on) + 26.0 * hov;
     p.line_segment(
         [Pos2::new(r.left() + radius, r.top() + 1.0), Pos2::new(r.right() - radius, r.top() + 1.0)],
         Stroke::new(1.0_f32, Color32::from_white_alpha(hl as u8)),
     );
-    // Hairline border
-    let border = Color32::from_white_alpha((20.0 + 24.0 * hov) as u8).lerp_to_gamma(Color32::from_rgba_unmultiplied(255, 196, 160, 140), on);
+    // Hairline border: orange rim marks the active state
+    let border = Color32::from_white_alpha((20.0 + 24.0 * hov) as u8).lerp_to_gamma(Color32::from_rgba_unmultiplied(255, 140, 80, 150), on);
     p.rect_stroke(r, round, Stroke::new(1.0_f32, border));
 }
 
@@ -418,10 +416,19 @@ impl Zen65StudioApp {
     }
 
     fn configure_theme(ctx: &egui::Context) {
-        // Inter (SIL OFL, assets/OFL.txt) for all UI text; egui's bundled fonts stay as fallback for symbols.
+        // Manrope (SIL OFL, assets/OFL.txt): Medium for UI text, SemiBold ("strong") for buttons.
+        // egui's bundled fonts stay as fallback for symbols (→ ↺ ✕).
         let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("manrope".into(), egui::FontData::from_static(include_bytes!("../assets/Manrope-500.ttf")));
+        fonts.font_data.insert("manrope-sb".into(), egui::FontData::from_static(include_bytes!("../assets/Manrope-600.ttf")));
+        // Inter (assets/OFL-Inter.txt) backs up symbols the Latin-only Manrope lacks (→ ↺ ✕ …).
         fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/Inter.ttf")));
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+        let prop = fonts.families.entry(egui::FontFamily::Proportional).or_default();
+        prop.insert(0, "inter".into());
+        prop.insert(0, "manrope".into());
+        let mut strong = vec!["manrope-sb".to_owned()];
+        strong.extend(fonts.families[&egui::FontFamily::Proportional].iter().skip(1).cloned());
+        fonts.families.insert(egui::FontFamily::Name("strong".into()), strong);
         ctx.set_fonts(fonts);
 
         let mut visuals = egui::Visuals::dark();
