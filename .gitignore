@@ -4,3 +4,4 @@
 /proxy_hidapi/target/
 *.log
 *.pdb
+/target-preview

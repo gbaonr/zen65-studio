@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Rounding, Stroke, Vec2};
 
 use crate::hid_client::{DeviceState, Zen65Client};
-use crate::fx::{vgrad, Starfield};
+use crate::fx::{fit_text, vgrad, Starfield};
 use crate::layout::{format_keycode, BASIC_KEYS, LED_MODES, MOUSE_KEYS, ZEN65_KEYS};
 use crate::picker;
 use crate::protocol::{KeyboardBackup, MacroAction, MacroItem, LED_COUNT, MATRIX_SLOTS};
@@ -122,33 +122,145 @@ impl egui::Widget for Glass {
             GlassKind::Ghost => false,
         };
         let on = ctx.animate_bool(resp.id.with("on"), filled);
-        let r = rect.shrink(down * 1.5).translate(Vec2::new(0.0, down * 1.0));
-        let round = Rounding::same(10.0);
+        let r = rect.shrink(down * 1.0).translate(Vec2::new(0.0, down * 1.0 - hov * (1.0 - down) * 1.0));
         let p = ui.painter();
-
-        // Glow behind (hover / active)
-        let glow = ACCENT.gamma_multiply(0.18 * on + 0.10 * hov * (1.0 - on));
-        p.rect_filled(r.expand(3.0 + hov * 2.0), Rounding::same(13.0), glow);
-        // Body: frosted white or accent
-        let body = mix(Color32::from_rgb(34, 37, 49), ACCENT, on);
-        let alpha = egui::lerp(200.0..=245.0, on.max(hov * 0.3)) as u8;
-        p.rect_filled(r, round, Color32::from_rgba_unmultiplied(body.r(), body.g(), body.b(), alpha));
-        // Top sheen (upper half lighter)
-        // Soft gradient sheen (no hard edge in the middle = no glare)
-        let sheen = Rect::from_min_max(r.min + Vec2::new(8.0, 1.0), Pos2::new(r.max.x - 8.0, r.center().y + 2.0));
-        vgrad(p, sheen, Color32::from_white_alpha((6.0 + 6.0 * hov + 4.0 * on) as u8), Color32::TRANSPARENT);
-        // Rim: bright top edge, soft border
-        p.rect_stroke(r, round, Stroke::new(1.0_f32, Color32::from_white_alpha((16.0 + 22.0 * hov + 14.0 * on) as u8)));
-        p.line_segment(
-            [Pos2::new(r.left() + 10.0, r.top() + 0.5), Pos2::new(r.right() - 10.0, r.top() + 0.5)],
-            Stroke::new(1.0_f32, Color32::from_white_alpha((26.0 + 24.0 * hov) as u8)),
-        );
-        let text_col = mix(TEXT_PRIMARY, Color32::WHITE, on.max(hov));
-        // Slight text shadow keeps labels crisp on the orange fill
-        p.galley(r.center() - galley.size() / 2.0 + Vec2::new(0.0, 1.0), galley.clone(), Color32::from_black_alpha((90.0 * on) as u8));
+        paint_glass(p, r, 10.0, on, hov);
+        let text_col = mix(mix(Color32::from_rgb(214, 219, 232), Color32::WHITE, hov), Color32::WHITE, on);
+        if on > 0.01 {
+            p.galley(r.center() - galley.size() / 2.0 + Vec2::new(0.0, 1.0), galley.clone(), Color32::from_black_alpha((70.0 * on) as u8));
+        }
         p.galley(r.center() - galley.size() / 2.0, galley, text_col);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
+}
+
+/// Shared "hyperglass" surface. `on` = accent-filled (selected/primary), `hov` = hover amount.
+/// Layers: drop shadow -> (accent glow) -> smooth gradient body -> inner top highlight -> hairline border.
+fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
+    use egui::epaint::Shadow;
+    let round = Rounding::same(radius);
+    p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
+    if on > 0.01 {
+        p.add(Shadow { offset: Vec2::new(0.0, 4.0), blur: 18.0, spread: 0.0, color: ACCENT.gamma_multiply(0.38 * on) }.as_shape(r, round));
+    }
+    // Ghost body: dim frosted slate; accent body: warm orange, lighter at the top
+    let g_top = Color32::from_rgba_unmultiplied(62, 67, 88, (150.0 + 40.0 * hov) as u8);
+    let g_bot = Color32::from_rgba_unmultiplied(28, 30, 41, 215);
+    let a_top = Color32::from_rgb(255, 142, 76);
+    let a_bot = Color32::from_rgb(222, 82, 22);
+    crate::fx::rounded_vgrad(p, r, round, g_top.lerp_to_gamma(a_top, on), g_bot.lerp_to_gamma(a_bot, on));
+    // Inner highlight: a thin glossy line just inside the top edge
+    let hl = egui::lerp(34.0..=110.0, on) + 26.0 * hov;
+    p.line_segment(
+        [Pos2::new(r.left() + radius, r.top() + 1.0), Pos2::new(r.right() - radius, r.top() + 1.0)],
+        Stroke::new(1.0_f32, Color32::from_white_alpha(hl as u8)),
+    );
+    // Hairline border
+    let border = Color32::from_white_alpha((20.0 + 24.0 * hov) as u8).lerp_to_gamma(Color32::from_rgba_unmultiplied(255, 196, 160, 140), on);
+    p.rect_stroke(r, round, Stroke::new(1.0_f32, border));
+}
+
+/// Tiny animated preview of an effect (one LED of a 10-LED strip). Approximate: the real
+/// animations live in the keyboard firmware, this just gives each card a recognisable feel.
+fn preview_color(m: u8, j: usize, n: usize, t: f32, base: Color32, colorful: bool) -> Color32 {
+    let x = j as f32 / (n as f32 - 1.0);
+    let hue = |h: f32| -> Color32 { egui::ecolor::Hsva::new(h.rem_euclid(1.0), 0.85, 1.0, 1.0).into() };
+    let tint = |h: f32| if colorful { hue(h) } else { base };
+    let lvl = |c: Color32, a: f32| c.gamma_multiply(a.clamp(0.07, 1.0));
+    let sp = 1.0 + (m % 3) as f32 * 0.4;
+    match m {
+        0 => Color32::from_gray(48),
+        1 => hue(x * 0.8 - t * 0.25),
+        2 => hue(((j as f32 * 7.31).sin() * 43.7 + (t * 1.5).floor() * 0.37).fract()),
+        3 => lvl(tint(0.05 + x * 0.3), 0.5 + 0.5 * (t * 2.2).sin()),
+        4 => tint(x * 0.5),
+        0xFD => hue(x * 0.9),
+        _ => {
+            let a = match m % 4 {
+                0 => {
+                    let d = ((t * sp * 0.9).fract() - x).rem_euclid(1.0);
+                    (1.0 - d * 4.0).max(0.0)
+                }
+                1 => {
+                    let d = ((x - 0.5).abs() * 2.0 - (t * sp * 0.7).fract()).abs();
+                    (1.0 - d * 5.0).max(0.0)
+                }
+                2 => 0.5 + 0.5 * (x * 6.0 - t * sp * 3.0).sin(),
+                _ => {
+                    let ph = (j as f32 * 3.7 + m as f32).sin() * 0.5 + 0.5;
+                    (1.0 - (t * sp * 0.8 + ph).fract() * 3.0).max(0.0)
+                }
+            };
+            lvl(tint(x * 0.6 + t * 0.1 + m as f32 * 0.07), 0.08 + 0.92 * a)
+        }
+    }
+}
+
+/// Effect picker: compact glass cards with a live mini preview. Cards cascade in diagonally
+/// when the tab opens; the selected card lifts and a spark runs around its border.
+fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, entered: f64) -> Option<u8> {
+    let now = ui.input(|i| i.time);
+    let cols = 4usize;
+    let gap = 8.0;
+    let w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let h = 58.0;
+    let rows = (LED_MODES.len() + cols - 1) / cols;
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), rows as f32 * (h + gap) - gap), egui::Sense::hover());
+    let mut picked = None;
+    for (i, (m, name)) in LED_MODES.iter().enumerate() {
+        let (c, r) = (i % cols, i / cols);
+        let k = (((now - entered - (c + r) as f64 * 0.035) / 0.3) as f32).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - k).powi(3);
+        let slot = Rect::from_min_size(area.min + Vec2::new(c as f32 * (w + gap), r as f32 * (h + gap)), Vec2::new(w, h));
+        let id = egui::Id::new(("fx_card", i));
+        let resp = ui.interact(slot, id, egui::Sense::click());
+        let hov = ui.ctx().animate_bool(id.with("h"), resp.hovered());
+        let on = ui.ctx().animate_bool(id.with("s"), *m == cur);
+        let rect = slot.translate(Vec2::new(0.0, 14.0 * (1.0 - e) - 2.0 * hov - 2.0 * on));
+        let mut p = ui.painter().clone();
+        p.multiply_opacity(e);
+
+        paint_glass(&p, rect, 11.0, 0.0, hov.max(on * 0.6));
+        if on > 0.01 {
+            p.add(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: ACCENT.gamma_multiply(0.35 * on) }.as_shape(rect, Rounding::same(11.0)));
+            p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, ACCENT.gamma_multiply(on)));
+            // Spark travelling around the border
+            let u = (now as f32 * 0.4).fract();
+            let per = 2.0 * (rect.width() + rect.height());
+            let d = u * per;
+            let pos = if d < rect.width() {
+                Pos2::new(rect.left() + d, rect.top())
+            } else if d < rect.width() + rect.height() {
+                Pos2::new(rect.right(), rect.top() + d - rect.width())
+            } else if d < 2.0 * rect.width() + rect.height() {
+                Pos2::new(rect.right() - (d - rect.width() - rect.height()), rect.bottom())
+            } else {
+                Pos2::new(rect.left(), rect.bottom() - (d - 2.0 * rect.width() - rect.height()))
+            };
+            let pos = pos.clamp(rect.shrink(3.0).min, rect.shrink(3.0).max);
+            p.circle_filled(pos, 7.0, ACCENT.gamma_multiply(0.25 * on));
+            p.circle_filled(pos, 2.2, Color32::from_rgb(255, 225, 200).gamma_multiply(on));
+        }
+        // Live preview strip
+        let strip = Rect::from_min_size(rect.min + Vec2::new(10.0, 10.0), Vec2::new(rect.width() - 20.0, 14.0));
+        p.rect_filled(strip, Rounding::same(7.0), Color32::from_black_alpha(130));
+        let n = 10;
+        for j in 0..n {
+            let pos = Pos2::new(strip.left() + 6.0 + j as f32 * (strip.width() - 12.0) / (n as f32 - 1.0), strip.center().y);
+            let col = preview_color(*m, j, n, now as f32, base, colorful);
+            p.circle_filled(pos, 5.0, col.gamma_multiply(0.22));
+            p.circle_filled(pos, 2.6, col);
+        }
+        let text_col = mix(TEXT_PRIMARY, Color32::WHITE, on.max(hov));
+        fit_text(&p, Pos2::new(rect.center().x, rect.bottom() - 15.0), egui::Align2::CENTER_CENTER, name, rect.width() - 14.0, 12.5, 9.0, text_col);
+
+        let hint = if *m == 0xFD { "Mode 22: paint each key yourself".to_owned() } else { format!("Mode {}", m + 1) };
+        if resp.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            picked = Some(*m);
+        }
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    picked
 }
 
 fn glass(text: &str, kind: GlassKind) -> Glass {
@@ -567,13 +679,7 @@ impl Zen65StudioApp {
         let idx = tabs.iter().position(|(t, _)| *t == self.tab).unwrap_or(0) as f32;
         let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
         let pill = Rect::from_min_size(bar.min + Vec2::new(pad + x * tw, pad), Vec2::new(tw, th));
-        p.rect_filled(pill.expand(3.0), Rounding::same(13.0), ACCENT.gamma_multiply(0.22));
-        p.rect_filled(pill, Rounding::same(10.0), ACCENT);
-        p.rect_filled(
-            Rect::from_min_max(pill.min + Vec2::new(1.0, 1.0), Pos2::new(pill.max.x - 1.0, pill.center().y)),
-            Rounding { nw: 9.0, ne: 9.0, sw: 2.0, se: 2.0 },
-            Color32::from_white_alpha(30),
-        );
+        paint_glass(p, pill, 10.0, 1.0, 0.0);
         for (i, (t, label)) in tabs.iter().enumerate() {
             let r = Rect::from_min_size(bar.min + Vec2::new(pad + i as f32 * tw, pad), Vec2::new(tw, th));
             let resp = ui.interact(r, egui::Id::new(("tab", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -755,23 +861,19 @@ impl Zen65StudioApp {
             let show_bind = bind_label != top_label && bind_label != "—";
             let label_col = if let (Some(g), false) = (glow, has_led) { mix(TEXT_PRIMARY, g, 0.25) } else { TEXT_PRIMARY };
             let size = if top_label.chars().count() <= 2 { 14.0 } else { 11.5 };
+            let fw = face.width() - 8.0;
             if overridden {
-                // Changed key: show what it does NOW big, the original key name small in the corner
-                painter.text(face.left_top() + Vec2::new(5.0, 3.0), egui::Align2::LEFT_TOP, top_label, FontId::proportional(9.5), TEXT_MUTED);
-                let bsize = if bind_label.chars().count() <= 2 { 14.0 } else if bind_label.chars().count() > 8 { 9.5 } else { 11.0 };
-                painter.text(face.center() + Vec2::new(0.0, 4.0), egui::Align2::CENTER_CENTER, &bind_label, FontId::proportional(bsize), Color32::from_rgb(226, 216, 255));
+                // Changed key: what it does NOW, big; the original key name small in the corner
+                fit_text(&painter, face.left_top() + Vec2::new(5.0, 3.0), egui::Align2::LEFT_TOP, top_label, fw - 10.0, 9.0, 7.0, TEXT_MUTED);
+                let bsize = if bind_label.chars().count() <= 2 { 14.0 } else { 11.5 };
+                fit_text(&painter, face.center() + Vec2::new(0.0, 4.0), egui::Align2::CENTER_CENTER, &bind_label, fw, bsize, 7.5, Color32::from_rgb(226, 216, 255));
             } else {
-            let center = face.center() - Vec2::new(0.0, if show_bind { 6.0 } else { 0.0 });
-            painter.text(center, egui::Align2::CENTER_CENTER, top_label, FontId::proportional(size), label_col);
+                let center = face.center() - Vec2::new(0.0, if show_bind { 6.0 } else { 0.0 });
+                fit_text(&painter, center, egui::Align2::CENTER_CENTER, top_label, fw, size, 8.0, label_col);
             }
             if show_bind && !overridden {
-                painter.text(
-                    Pos2::new(face.center().x, face.bottom() - 4.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    bind_label,
-                    FontId::proportional(10.0),
-                    if is_custom_key { CUSTOM_VIOLET } else { ACCENT },
-                );
+                let c = if is_custom_key { CUSTOM_VIOLET } else { ACCENT };
+                fit_text(&painter, Pos2::new(face.center().x, face.bottom() - 4.0), egui::Align2::CENTER_BOTTOM, &bind_label, fw, 10.0, 7.0, c);
             }
             if is_custom_key {
                 painter.circle_filled(Pos2::new(face.right() - 5.0, face.top() + 5.0), 2.5, CUSTOM_VIOLET);
@@ -826,26 +928,17 @@ impl Zen65StudioApp {
                 });
                 ui.add_space(8.0);
                 let cur_mode = state.function.zones[self.selected_zone].mode;
-                let gap = 8.0;
-                let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor();
-                egui::Grid::new("led_modes_grid").spacing([gap, gap]).show(ui, |ui| {
-                    for (i, (m_val, m_name)) in LED_MODES.iter().enumerate() {
-                        let hint = if *m_val == 0xFD { "Mode 22: paint each key yourself".to_owned() } else { format!("Mode {}", m_val + 1) };
-                        if ui.add_sized([bw, 36.0], chip(m_name, cur_mode == *m_val)).on_hover_text(hint).clicked() {
-                            if self.sync_all_zones {
-                                for z in &mut state.function.zones {
-                                    z.mode = *m_val;
-                                }
-                            } else {
-                                state.function.zones[self.selected_zone].mode = *m_val;
-                            }
-                            trigger_apply_fn = true;
+                let z = state.function.zones[self.selected_zone];
+                if let Some(m) = effect_cards(ui, cur_mode, Color32::from_rgb(z.r, z.g, z.b), z.colorful, self.tab_changed_at) {
+                    if self.sync_all_zones {
+                        for z in &mut state.function.zones {
+                            z.mode = m;
                         }
-                        if (i + 1) % 3 == 0 {
-                            ui.end_row();
-                        }
+                    } else {
+                        state.function.zones[self.selected_zone].mode = m;
                     }
-                });
+                    trigger_apply_fn = true;
+                }
             });
 
             // Right: brightness, speed, colour
@@ -978,56 +1071,54 @@ impl Zen65StudioApp {
         let key_name = ZEN65_KEYS.iter().find(|k| k.slot == self.selected_slot).map(|k| k.label).unwrap_or("Key");
         let macro_names: Vec<String> = st.macros.iter().map(|m| m.name.clone()).collect();
 
+        // One compact toolbar: layer switch | legend | selected key + resets
+        let mut new_code: Option<[u8; 3]> = None;
+        let mut reset_layer = false;
+        let changed = cur_code != def_code;
         ui.horizontal(|ui| {
             section_title(ui, "Layer");
             for l in 0..4usize {
-                if ui.add_sized([56.0, 32.0], chip(&format!("FN{l}"), self.active_layer == l)).clicked() {
+                if ui.add_sized([54.0, 32.0], chip(&format!("FN{l}"), self.active_layer == l)).clicked() {
                     self.active_layer = l;
                 }
             }
-            ui.add_space(18.0);
-            // Legend: what the coloured labels on the keys mean
-            let dot = |ui: &mut egui::Ui, c: Color32| {
+            ui.add_space(14.0);
+            let dot = |ui: &mut egui::Ui, c: Color32, text: String, tip: &str| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.0, c);
+                ui.label(RichText::new(text).size(12.5).color(TEXT_MUTED)).on_hover_text(tip);
             };
-            dot(ui, ACCENT);
-            ui.label(RichText::new("Built-in function on this layer").size(12.5).color(TEXT_MUTED));
-            ui.add_space(8.0);
-            dot(ui, CUSTOM_VIOLET);
-            ui.label(RichText::new(format!("Changed by you ({changes})")).size(12.5).color(TEXT_MUTED));
+            dot(ui, ACCENT, "Built-in".into(), "Orange labels: what the key does on this layer by default");
+            dot(ui, CUSTOM_VIOLET, format!("Changed ({changes})"), "Violet keys: you changed what they do");
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(ghost_btn(&format!("Reset FN{layer}"))).on_hover_text("Restore every key on this layer to its default").clicked() {
+                    reset_layer = true;
+                }
+                if ui.add_enabled(changed, ghost_btn("↺")).on_hover_text("Reset the selected key to its default").clicked() {
+                    new_code = Some(def_code);
+                }
+                // Selected-key pill
+                let col = if changed { CUSTOM_VIOLET } else { ACCENT };
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_unmultiplied(26, 28, 38, 200))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(22)))
+                    .rounding(Rounding::same(10.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0))
+                    .show(ui, |ui| {
+                        // One label built from coloured runs, so it sizes to its text in any layout
+                        let mut job = egui::text::LayoutJob::default();
+                        let fmt = |c: Color32| egui::TextFormat { font_id: FontId::proportional(13.5), color: c, ..Default::default() };
+                        job.append(key_name, 0.0, fmt(TEXT_PRIMARY));
+                        job.append("  →  ", 0.0, fmt(TEXT_MUTED));
+                        job.append(&format_keycode(cur_code), 0.0, fmt(col));
+                        ui.label(job).on_hover_text(if changed { format!("Changed. Default: {}", format_keycode(def_code)) } else { "Default".to_owned() });
+                    });
+            });
         });
 
         ui.add_space(8.0);
         self.render_keyboard_canvas(ui, false, false);
-        ui.add_space(12.0);
-
-        // Selected key summary + reset actions
-        let mut new_code: Option<[u8; 3]> = None;
-        let mut reset_layer = false;
-        card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Selected").size(12.0).color(TEXT_MUTED));
-                ui.label(RichText::new(key_name).size(16.0).strong().color(TEXT_PRIMARY));
-                ui.label(RichText::new("→").size(16.0).color(TEXT_MUTED));
-                let changed = cur_code != def_code;
-                ui.label(RichText::new(format_keycode(cur_code)).size(16.0).strong().color(if changed { CUSTOM_VIOLET } else { ACCENT }));
-                if changed {
-                    ui.label(RichText::new(format!("changed · default is {}", format_keycode(def_code))).size(12.5).color(CUSTOM_VIOLET));
-                } else {
-                    ui.label(RichText::new("default").size(12.5).color(TEXT_MUTED));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(ghost_btn(&format!("Reset all FN{layer}"))).on_hover_text("Restore every key on this layer to its default").clicked() {
-                        reset_layer = true;
-                    }
-                    if ui.add_enabled(changed, ghost_btn("Reset this key")).clicked() {
-                        new_code = Some(def_code);
-                    }
-                });
-            });
-        });
         ui.add_space(10.0);
 
         // Picker sources

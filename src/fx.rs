@@ -201,3 +201,48 @@ pub fn vgrad(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
 pub fn keep_animating(ctx: &egui::Context) {
     ctx.request_repaint_after(std::time::Duration::from_millis(16));
 }
+
+/// Rounded rectangle filled with a smooth vertical gradient (anti-aliased edges).
+/// Tessellates a white rounded rect, then recolours each vertex by its height.
+pub fn rounded_vgrad(p: &Painter, r: Rect, rounding: egui::Rounding, top: Color32, bottom: Color32) {
+    use egui::epaint::{RectShape, TessellationOptions, Tessellator};
+    let mut tess = Tessellator::new(p.ctx().pixels_per_point(), TessellationOptions::default(), [1, 1], vec![]);
+    let mut mesh = Mesh::default();
+    tess.tessellate_rect(&RectShape::filled(r, rounding, Color32::WHITE), &mut mesh);
+    let h = r.height().max(1.0);
+    for v in &mut mesh.vertices {
+        let t = ((v.pos.y - r.top()) / h).clamp(0.0, 1.0);
+        let c = top.lerp_to_gamma(bottom, t);
+        // Feathered edge vertices carry coverage in alpha: keep it.
+        v.color = c.gamma_multiply(v.color.a() as f32 / 255.0);
+    }
+    p.add(mesh);
+}
+
+/// Paint `text` centred at `pos`, shrinking the font (down to `min`) and finally eliding with "…"
+/// so it never spills outside `max_w`.
+pub fn fit_text(p: &Painter, pos: Pos2, align: egui::Align2, text: &str, max_w: f32, size: f32, min: f32, color: Color32) {
+    let mut s = size;
+    loop {
+        let g = p.layout_no_wrap(text.to_owned(), egui::FontId::proportional(s), color);
+        if g.size().x <= max_w || s <= min {
+            if g.size().x <= max_w {
+                p.galley(align.anchor_size(pos, g.size()).min, g, color);
+                return;
+            }
+            break;
+        }
+        s -= 0.5;
+    }
+    // Still too wide at min size: elide
+    let mut chars: Vec<char> = text.chars().collect();
+    while chars.len() > 1 {
+        chars.pop();
+        let t: String = chars.iter().collect::<String>() + "…";
+        let g = p.layout_no_wrap(t, egui::FontId::proportional(min), color);
+        if g.size().x <= max_w {
+            p.galley(align.anchor_size(pos, g.size()).min, g, color);
+            return;
+        }
+    }
+}

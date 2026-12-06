@@ -256,7 +256,7 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     }
     let size = if label.chars().count() <= 2 { 15.0 } else if label.chars().count() > 8 { 11.0 } else { 12.5 };
     let col = if current { Color32::WHITE } else { TEXT };
-    p.text(face.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(size), col.gamma_multiply(alpha));
+    crate::fx::fit_text(p, face.center(), egui::Align2::CENTER_CENTER, label, face.width() - 8.0, size, 8.0, col.gamma_multiply(alpha));
     if lit && enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -312,48 +312,149 @@ pub fn render(
     picked
 }
 
-/// A drawn mouse: left/right buttons, wheel (middle click) and two side buttons.
-pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]> {
-    let mut picked = None;
-    let w = 170.0;
-    let h = 250.0;
-    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h + 20.0), egui::Sense::hover());
-    let body = Rect::from_center_size(Pos2::new(area.center().x, area.top() + 10.0 + h / 2.0), Vec2::new(w, h));
-    let p = ui.painter().clone();
-    p.rect_filled(body.translate(Vec2::new(0.0, 6.0)), Rounding::same(85.0), Color32::from_black_alpha(90));
-    p.rect(body, Rounding::same(85.0), Color32::from_rgb(30, 33, 44), Stroke::new(1.0_f32, Color32::from_white_alpha(25)));
-    vgrad(&p, Rect::from_min_max(body.min + Vec2::new(40.0, 2.0), Pos2::new(body.max.x - 40.0, body.center().y)), Color32::from_white_alpha(10), Color32::TRANSPARENT);
-
-    let split_y = body.top() + h * 0.42;
-    let left = Rect::from_min_max(body.min + Vec2::new(6.0, 6.0), Pos2::new(body.center().x - 3.0, split_y));
-    let right = Rect::from_min_max(Pos2::new(body.center().x + 3.0, body.top() + 6.0), Pos2::new(body.right() - 6.0, split_y));
-    let wheel = Rect::from_center_size(Pos2::new(body.center().x, body.top() + h * 0.22), Vec2::new(20.0, 46.0));
-    let back = Rect::from_min_size(Pos2::new(body.left() - 70.0, body.top() + h * 0.48), Vec2::new(64.0, 32.0));
-    let fwd = Rect::from_min_size(Pos2::new(body.left() - 70.0, body.top() + h * 0.48 + 40.0), Vec2::new(64.0, 32.0));
-
-    let parts = [
-        ("Mouse L", "Left", left, Rounding { nw: 70.0, ne: 4.0, sw: 4.0, se: 4.0 }),
-        ("Mouse R", "Right", right, Rounding { nw: 4.0, ne: 70.0, sw: 4.0, se: 4.0 }),
-        ("Mouse Back", "Back", back, Rounding::same(8.0)),
-        ("Mouse Fwd", "Forward", fwd, Rounding::same(8.0)),
-        ("Mouse Mid", "Mid", wheel, Rounding::same(10.0)),
+/// Clip a convex polygon to an axis-aligned rect (Sutherland–Hodgman).
+fn clip(poly: &[Pos2], r: Rect) -> Vec<Pos2> {
+    let mut out = poly.to_vec();
+    let edges: [(Box<dyn Fn(Pos2) -> bool>, Box<dyn Fn(Pos2, Pos2) -> Pos2>); 4] = [
+        (Box::new(move |p| p.x >= r.left()), Box::new(move |a, b| a + (b - a) * ((r.left() - a.x) / (b.x - a.x)))),
+        (Box::new(move |p| p.x <= r.right()), Box::new(move |a, b| a + (b - a) * ((r.right() - a.x) / (b.x - a.x)))),
+        (Box::new(move |p| p.y >= r.top()), Box::new(move |a, b| a + (b - a) * ((r.top() - a.y) / (b.y - a.y)))),
+        (Box::new(move |p| p.y <= r.bottom()), Box::new(move |a, b| a + (b - a) * ((r.bottom() - a.y) / (b.y - a.y)))),
     ];
-    for (i, (label, display, r, round)) in parts.iter().enumerate() {
-        let pk = key(MOUSE_KEYS, label, display, 0.0, 0.0, 1.0);
-        let pk = PadKey { keywords: "mouse click button", ..pk };
-        let lit = matches(&pk, query) || pk.label.to_lowercase().contains(&query.trim().to_lowercase());
-        let id = egui::Id::new(("mouse", i));
-        let resp = ui.interact(*r, id, if lit { egui::Sense::click() } else { egui::Sense::hover() });
-        let hov = ui.ctx().animate_bool(id, resp.hovered() && lit);
-        let vis = ui.ctx().animate_bool_with_time(id.with("v"), lit, 0.18);
-        let cur = pk.code == current;
-        let fill = if cur { Color32::from_rgb(92, 52, 30) } else { Color32::from_rgb(44, 48, 63) };
-        let fill = fill.lerp_to_gamma(Color32::from_rgb(66, 72, 94), hov).gamma_multiply(0.25 + 0.75 * vis);
-        p.rect(*r, *round, fill, Stroke::new(if cur { 1.5_f32 } else { 1.0_f32 }, if cur { ACCENT } else { Color32::from_white_alpha(30) }));
-        p.text(r.center(), egui::Align2::CENTER_CENTER, *display, FontId::proportional(if i == 4 { 9.5 } else { 12.5 }), TEXT.gamma_multiply(0.25 + 0.75 * vis));
-        if resp.clicked() && lit {
-            picked = Some(pk.code);
+    for (inside, cut) in edges.iter() {
+        let input = std::mem::take(&mut out);
+        for i in 0..input.len() {
+            let (a, b) = (input[i], input[(i + 1) % input.len()]);
+            match (inside(a), inside(b)) {
+                (true, true) => out.push(b),
+                (true, false) => out.push(cut(a, b)),
+                (false, true) => {
+                    out.push(cut(a, b));
+                    out.push(b);
+                }
+                _ => {}
+            }
+        }
+        if out.is_empty() {
+            break;
         }
     }
+    out
+}
+
+/// Mouse silhouette: a superellipse that is narrower at the top (like a real mouse seen from above).
+fn mouse_body(c: Pos2, w: f32, h: f32) -> Vec<Pos2> {
+    (0..96)
+        .map(|i| {
+            let a = i as f32 / 96.0 * std::f32::consts::TAU;
+            let (sx, sy) = (a.cos(), a.sin());
+            let e = 2.0 / 2.6; // superellipse exponent: soft, rounded-rect feel
+            let y = sy.signum() * sy.abs().powf(e) * h / 2.0;
+            let taper = 0.84 + 0.16 * ((y / (h / 2.0)) + 1.0) / 2.0; // narrower at the top
+            let x = sx.signum() * sx.abs().powf(e) * w / 2.0 * taper;
+            c + Vec2::new(x, y)
+        })
+        .collect()
+}
+
+/// A drawn mouse with clickable buttons on the body and labels pulled out on leader lines.
+pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]> {
+    let mut picked = None;
+    let (w, h) = (140.0, 210.0);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h + 70.0), egui::Sense::hover());
+    let c = Pos2::new(area.center().x, area.top() + 54.0 + h / 2.0);
+    let body = mouse_body(c, w, h);
+    let bounds = Rect::from_center_size(c, Vec2::new(w, h));
+    let p = ui.painter().clone();
+
+    // Body: shadow, base, glossy top
+    let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 8.0)).collect();
+    p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(110), Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(body.clone(), Color32::from_rgb(28, 31, 42), Stroke::new(1.0_f32, Color32::from_white_alpha(30))));
+
+    let split = bounds.top() + h * 0.43;
+    let mid_gap = 3.0;
+    let left_r = Rect::from_min_max(Pos2::new(bounds.left() - 1.0, bounds.top() - 1.0), Pos2::new(c.x - mid_gap, split));
+    let right_r = Rect::from_min_max(Pos2::new(c.x + mid_gap, bounds.top() - 1.0), Pos2::new(bounds.right() + 1.0, split));
+    let wheel = Rect::from_center_size(Pos2::new(c.x, bounds.top() + h * 0.2), Vec2::new(16.0, 40.0));
+    // Side buttons sit on the left flank of the body
+    let side_x = bounds.left() + 4.0;
+    let back = Rect::from_min_size(Pos2::new(side_x, c.y - 6.0), Vec2::new(9.0, 30.0));
+    let fwd = Rect::from_min_size(Pos2::new(side_x, c.y - 42.0), Vec2::new(9.0, 30.0));
+
+    enum Part {
+        Poly(Vec<Pos2>),
+        Pill(Rect),
+    }
+    // (code label, display, shape, hit rect, label anchor, label side: -1 left / +1 right)
+    let parts: Vec<(&str, &str, Part, Rect, Pos2, f32)> = vec![
+        ("Mouse L", "Left click", Part::Poly(clip(&body, left_r)), left_r.intersect(bounds), Pos2::new(bounds.left() + 22.0, bounds.top() + 34.0), -1.0),
+        ("Mouse R", "Right click", Part::Poly(clip(&body, right_r)), right_r.intersect(bounds), Pos2::new(bounds.right() - 22.0, bounds.top() + 34.0), 1.0),
+        ("Mouse Mid", "Middle click", Part::Pill(wheel), wheel.expand(4.0), wheel.center_top(), 0.0),
+        ("Mouse Fwd", "Forward", Part::Pill(fwd), fwd.expand(5.0), fwd.left_center(), -1.0),
+        ("Mouse Back", "Back", Part::Pill(back), back.expand(5.0), back.left_center(), -1.0),
+    ];
+
+    let q = query.trim().to_lowercase();
+    for (i, (code_label, display, shape, hit, anchor, side)) in parts.into_iter().enumerate() {
+        let pk = PadKey { keywords: "mouse click button", ..key(MOUSE_KEYS, code_label, display, 0.0, 0.0, 1.0) };
+        let lit = matches(&pk, &q);
+        let cur = pk.code == current;
+        // Label sits outside the body, joined by a leader line; both label and button are clickable
+        let lx = if side < 0.0 { bounds.left() - 70.0 } else { bounds.right() + 70.0 };
+        let ly = anchor.y;
+        let galley = p.layout_no_wrap(display.to_owned(), FontId::proportional(13.0), TEXT);
+        let lrect = if side == 0.0 {
+            // above the mouse
+            Rect::from_center_size(Pos2::new(c.x, bounds.top() - 34.0), Vec2::new(galley.size().x + 20.0, 26.0))
+        } else if side < 0.0 {
+            Rect::from_min_size(Pos2::new(lx - galley.size().x - 12.0, ly - 13.0), Vec2::new(galley.size().x + 20.0, 26.0))
+        } else {
+            Rect::from_min_size(Pos2::new(lx - 8.0, ly - 13.0), Vec2::new(galley.size().x + 20.0, 26.0))
+        };
+        let id = egui::Id::new(("mouse", i));
+        let sense = if lit { egui::Sense::click() } else { egui::Sense::hover() };
+        let r1 = ui.interact(hit, id, sense);
+        let r2 = ui.interact(lrect, id.with("label"), sense);
+        let hovered = (r1.hovered() || r2.hovered()) && lit;
+        let hov = ui.ctx().animate_bool(id, hovered);
+        let vis = 0.25 + 0.75 * ui.ctx().animate_bool_with_time(id.with("v"), lit, 0.18);
+
+        let base = if cur { Color32::from_rgb(120, 62, 30) } else { Color32::from_rgb(46, 50, 66) };
+        let fill = base.lerp_to_gamma(Color32::from_rgb(72, 78, 102), hov * 0.8).gamma_multiply(vis);
+        let edge = if cur { ACCENT } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
+        match shape {
+            Part::Poly(pts) if pts.len() > 2 => {
+                p.add(egui::Shape::convex_polygon(pts, fill, Stroke::new(1.0_f32, edge.gamma_multiply(vis))));
+            }
+            Part::Pill(r) => {
+                p.rect(r, Rounding::same(r.width().min(r.height()) / 2.0), fill, Stroke::new(1.0_f32, edge.gamma_multiply(vis)));
+            }
+            _ => {}
+        }
+        // Leader line + label chip
+        let line_end = if side == 0.0 { lrect.center_bottom() } else if side < 0.0 { lrect.right_center() } else { lrect.left_center() };
+        p.line_segment([anchor, line_end], Stroke::new(1.0_f32, (if cur || hovered { ACCENT } else { MUTED }).gamma_multiply(0.7 * vis)));
+        p.circle_filled(anchor, 2.5, (if cur || hovered { ACCENT } else { TEXT }).gamma_multiply(vis));
+        p.rect(
+            lrect,
+            Rounding::same(8.0),
+            Color32::from_rgba_unmultiplied(30, 33, 44, 210).lerp_to_gamma(Color32::from_rgb(70, 46, 34), if cur { 1.0 } else { 0.0 }).gamma_multiply(vis),
+            Stroke::new(1.0_f32, edge.gamma_multiply(vis)),
+        );
+        p.galley(lrect.center() - galley.size() / 2.0, galley, TEXT.gamma_multiply(vis));
+        if lit && (r1.clicked() || r2.clicked()) {
+            picked = Some(pk.code);
+        }
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    // Wheel ridges + glossy highlight on top of everything
+    for k in 0..5 {
+        let y = wheel.top() + 8.0 + k as f32 * 6.0;
+        p.line_segment([Pos2::new(wheel.left() + 4.0, y), Pos2::new(wheel.right() - 4.0, y)], Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
+    }
+    vgrad(&p, Rect::from_min_max(Pos2::new(c.x - 40.0, bounds.top() + 6.0), Pos2::new(c.x + 40.0, bounds.top() + 60.0)), Color32::from_white_alpha(12), Color32::TRANSPARENT);
     picked
 }
