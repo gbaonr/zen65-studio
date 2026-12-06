@@ -667,33 +667,34 @@ impl Zen65StudioApp {
                 if menu.clicked() {
                     ui.memory_mut(|m| m.toggle_popup(popup_id));
                 }
+                ui.spacing_mut().menu_margin = egui::Margin::same(4.0); // tight popup frame
                 egui::popup::popup_below_widget(ui, popup_id, &menu, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                    ui.set_width(168.0);
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.set_width(136.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     // Compact rows: icon + label, left aligned, hover highlight
                     let item = |ui: &mut egui::Ui, icon: &str, text: &str, tip: &str| {
-                        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), egui::Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), egui::Sense::click());
                         let p = ui.painter();
                         if resp.hovered() {
                             p.rect_filled(r, Rounding::same(6.0), t().bg_key_hover);
                         }
                         let col = if resp.hovered() { t().act_text } else { t().text };
-                        p.text(r.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, icon, FontId::proportional(13.0), t().muted);
-                        p.text(r.left_center() + Vec2::new(32.0, 0.0), egui::Align2::LEFT_CENTER, text, FontId::proportional(13.0), col);
+                        p.text(r.left_center() + Vec2::new(8.0, 0.0), egui::Align2::LEFT_CENTER, icon, FontId::proportional(13.0), t().muted);
+                        p.text(r.left_center() + Vec2::new(28.0, 0.0), egui::Align2::LEFT_CENTER, text, FontId::proportional(13.0), col);
                         resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                     };
                     if item(ui, "⟳", "Reload", "Read the config again from the keyboard") {
                         self.refresh_from_keyboard();
                     }
-                    if self.initial_backup.is_some() && item(ui, "↺", "Undo all", "Restore the config the keyboard had when this app opened") {
+                    if self.initial_backup.is_some() && item(ui, "⟲", "Undo all", "Restore the config the keyboard had when this app opened") {
                         if let Some(b) = self.initial_backup.clone() {
                             self.restore_from_backup(b, "initial session snapshot");
                         }
                     }
-                    if item(ui, "⬇", "Backup…", "Save the keyboard's current config to a file") {
+                    if item(ui, "💾", "Backup…", "Save the keyboard's current config to a file") {
                         self.save_backup_dialog();
                     }
-                    if item(ui, "⬆", "Restore…", "Load a backup file and write it to the keyboard") {
+                    if item(ui, "📂", "Restore…", "Load a backup file and write it to the keyboard") {
                         self.restore_backup_dialog();
                     }
                 });
