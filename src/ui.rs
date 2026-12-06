@@ -700,11 +700,17 @@ impl Zen65StudioApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(RichText::new("Zen65 Studio").size(18.0).strong().color(t().text));
+                // The bottom status bar is gone: errors and "saving" show here instead
                 let (txt, col) = match &self.state {
+                    _ if self.status_is_err && !self.status_msg.is_empty() => (format!("⚠ {}", self.status_msg), err_red()),
+                    Some(_) if self.pending_apply.is_some() => ("• Saving to keyboard…".to_owned(), t().muted),
                     Some(st) => (format!("• Connected · USB · firmware {:04X}", st.basic_info.fw_rev), ok_green()),
                     None => ("• Not connected".to_owned(), err_red()),
                 };
-                ui.label(RichText::new(txt).size(11.5).color(col));
+                let line = ui.add(egui::Label::new(RichText::new(&txt).size(11.5).color(col)).truncate());
+                if self.status_is_err {
+                    line.on_hover_text(&txt);
+                }
             });
 
             // Section tabs, right-aligned in the same row; a glass pill slides to the active one
@@ -775,30 +781,6 @@ impl Zen65StudioApp {
                 }
             });
         });
-    }
-
-    fn render_status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::none().fill(if t().moss { t().card_fill } else { t().key_side }).inner_margin(egui::Margin::symmetric(16.0, 7.0)))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (icon, col) = if self.status_is_err { ("⚠", err_red()) } else { ("✔", ok_green()) };
-                    if !self.status_msg.is_empty() {
-                        ui.label(RichText::new(icon).color(col).size(12.5));
-                        ui.label(RichText::new(&self.status_msg).color(if self.status_is_err { err_red() } else { t().muted }).size(12.5));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let txt = if self.pending_apply.is_some() {
-                            "Saving to keyboard…"
-                        } else if self.tab == MainTab::Macro {
-                            "Macros are written when you press \"Save macros to keyboard\""
-                        } else {
-                            "Changes save to the keyboard automatically"
-                        };
-                        ui.label(RichText::new(txt).color(t().muted).size(11.5));
-                    });
-                });
-            });
     }
 
     fn render_keyboard_canvas(&mut self, ui: &mut egui::Ui, show_custom_leds: bool, show_glow: bool) {
@@ -1769,7 +1751,6 @@ impl eframe::App for Zen65StudioApp {
             ctx.request_repaint();
         }
 
-        self.render_status_bar(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(t().bg_app).inner_margin(20.0))
             .show(ctx, |ui| {
