@@ -1,3 +1,6 @@
+// GUI app: no console window on launch. CLI flags (--probe etc.) re-attach to the parent console below.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod fx;
 mod hid_client;
 mod layout;
@@ -149,6 +152,14 @@ fn run_cli_probe(args: &[String]) -> Result<(), String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    {
+        // ponytail: raw FFI instead of a crate; lets --probe print into the terminal that launched us
+        extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        unsafe { AttachConsole(0xFFFF_FFFF) }; // ATTACH_PARENT_PROCESS
+    }
     if args
         .iter()
         .any(|a| a == "--probe" || a == "--backup" || a == "--self-test" || a == "--restore")
