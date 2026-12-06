@@ -916,6 +916,20 @@ impl Zen65StudioApp {
             if is_custom_key {
                 painter.circle_filled(Pos2::new(face.right() - 5.0, face.top() + 5.0), 2.5, t().violet);
             }
+            // Fn guide on FN0: what Fn + this key does, as a small side legend (like printed keycaps)
+            let mut fn_tip = None;
+            if self.active_layer == 0 && !overridden && !show_bind {
+                let fn_code = state.key_layers[1][k.slot];
+                let fn_label = format_keycode(fn_code);
+                if fn_code != cur_code && fn_label != "—" && fn_label != top_label {
+                    fit_text(&painter, face.right_bottom() - Vec2::new(4.0, 2.0), egui::Align2::RIGHT_BOTTOM, &fn_label, fw - 4.0, 8.5, 6.5, t().muted);
+                    fn_tip = Some(format!("Fn + {top_label} → {fn_label}"));
+                }
+            }
+            let resp = match fn_tip {
+                Some(tip) => resp.on_hover_text(tip),
+                None => resp,
+            };
 
             if resp.clicked() {
                 clicked_slot = Some((k.slot, k.led_slot));
