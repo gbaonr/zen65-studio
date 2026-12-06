@@ -5,3 +5,4 @@
 *.log
 *.pdb
 /target-preview
+/dist/
