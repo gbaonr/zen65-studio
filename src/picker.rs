@@ -284,10 +284,17 @@ pub fn render(
         46.0
     };
     let gap = 5.0;
+    let mut row_w = 0.0;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(28.0, 18.0);
         for (si, sec) in sections.iter().enumerate() {
             let sz = sec.size() * unit;
+            // horizontal_wrapped can't know a group's width before laying it out: break the row ourselves
+            if row_w > 0.0 && row_w + sz.x > total_w {
+                ui.end_row();
+                row_w = 0.0;
+            }
+            row_w += sz.x + 28.0;
             ui.vertical(|ui| {
                 if !sec.title.is_empty() {
                     ui.label(egui::RichText::new(sec.title.to_uppercase()).size(11.0).color(MUTED));

@@ -1157,11 +1157,12 @@ impl Zen65StudioApp {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !self.key_search.is_empty() && ui.add(ghost_btn("✕")).clicked() {
+                if !self.key_search.is_empty() && ui.add(ghost_btn("×")).clicked() {
                     self.key_search.clear();
                 }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.key_search)
+                        .id_salt("key_search") // stable id: the clear button appearing must not steal focus
                         .hint_text("🔍  Search keys — e.g. vol, f5, play, bluetooth")
                         .desired_width(300.0)
                         .margin(Vec2::new(10.0, 7.0)),
