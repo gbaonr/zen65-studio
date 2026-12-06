@@ -229,12 +229,15 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     let alpha = 0.22 + 0.78 * vis;
     let p = ui.painter();
 
-    let depth = 5.0 - 3.5 * down + hov * (1.0 - down);
-    p.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), Rounding::same(7.0), Color32::from_black_alpha((80.0 * alpha) as u8));
-    if current {
+    let flat = t().flat;
+    let depth = if flat { 2.0 - 1.5 * down } else { 5.0 - 3.5 * down + hov * (1.0 - down) };
+    if !flat {
+        p.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), Rounding::same(7.0), Color32::from_black_alpha((80.0 * alpha) as u8));
+    }
+    if current && !flat {
         p.rect_filled(rect.expand(3.0), Rounding::same(9.0), t().accent.gamma_multiply(0.25));
     }
-    if hov > 0.01 {
+    if hov > 0.01 && !flat {
         p.rect_filled(rect.expand(2.0 + 2.0 * hov), Rounding::same(9.0), t().accent.gamma_multiply(0.18 * hov));
     }
     let skirt = Rect::from_min_max(rect.min + Vec2::new(0.0, 5.0 - depth), rect.max);
@@ -243,17 +246,19 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     let face_col = base.lerp_to_gamma(t().pick_face_hover, hov * 0.8).gamma_multiply(alpha);
     let face = Rect::from_min_max(Pos2::new(rect.left() + 3.5, skirt.top() + 1.5), Pos2::new(rect.right() - 3.5, rect.bottom() - depth - 1.0));
     p.rect_filled(face, Rounding::same(6.0), face_col);
-    vgrad(
-        p,
-        Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
-        Color32::from_white_alpha((10.0 * alpha) as u8),
-        Color32::TRANSPARENT,
-    );
+    if !flat {
+        vgrad(
+            p,
+            Rect::from_min_max(face.min + Vec2::new(5.0, 1.0), Pos2::new(face.max.x - 5.0, face.center().y)),
+            Color32::from_white_alpha((10.0 * alpha) as u8),
+            Color32::TRANSPARENT,
+        );
+    }
     if current {
         p.rect_stroke(rect.expand(1.0), Rounding::same(8.0), Stroke::new(1.5_f32, t().accent));
     }
     let size = if label.chars().count() <= 2 { 15.0 } else if label.chars().count() > 8 { 11.0 } else { 12.5 };
-    let col = if current { Color32::WHITE } else { t().text };
+    let col = if current { t().act_text } else { t().text };
     crate::fx::fit_text(p, face.center(), egui::Align2::CENTER_CENTER, label, face.width() - 8.0, size, 8.0, col.gamma_multiply(alpha));
     if lit && enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
