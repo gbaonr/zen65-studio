@@ -39,8 +39,13 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// Frosted-glass card: translucent fill so the background glow shows through.
 fn card() -> egui::Frame {
     if t().mist {
-        // Fog pane: translucent, large radius, cream hairline, no shadow
-        return egui::Frame::none().fill(t().card_fill).stroke(Stroke::new(1.0_f32, t().card_stroke)).rounding(Rounding::same(20.0)).inner_margin(18.0);
+        // Frosted pane over the lake: cream hairline, soft deep shadow
+        return egui::Frame::none()
+            .fill(t().card_fill)
+            .stroke(Stroke::new(1.0_f32, t().card_stroke))
+            .rounding(Rounding::same(16.0))
+            .inner_margin(16.0)
+            .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 10.0), blur: 30.0, spread: 0.0, color: Color32::from_black_alpha(60) });
     }
     egui::Frame::none()
         .fill(t().card_fill)
@@ -129,19 +134,6 @@ impl egui::Widget for Glass {
 fn paint_glass(p: &egui::Painter, r: Rect, radius: f32, on: f32, hov: f32) {
     use egui::epaint::Shadow;
     let round = Rounding::same(radius);
-    if t().mist {
-        // Misty pill: translucent fog + hairline cream border; active = filled moon-cream with a soft halo
-        let rr = if r.height() <= 44.0 { r.height() / 2.0 } else { 18.0 };
-        let round = Rounding::same(rr);
-        if on > 0.01 {
-            p.add(Shadow { offset: Vec2::ZERO, blur: 18.0, spread: 0.0, color: t().accent.gamma_multiply(0.16 * on) }.as_shape(r, round));
-        }
-        let fog = t().glass_top.lerp_to_gamma(t().glass_bot, hov);
-        crate::fx::rounded_vgrad(p, r, round, fog.lerp_to_gamma(t().act_top, on), fog.lerp_to_gamma(t().act_bot, on));
-        let edge = Color32::from_rgba_unmultiplied(225, 216, 199, (46.0 + 70.0 * hov) as u8);
-        p.rect_stroke(r, round, Stroke::new(1.0_f32, edge.gamma_multiply(1.0 - on)));
-        return;
-    }
     p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(70) }.as_shape(r, round));
     if on > 0.01 {
         p.add(Shadow { offset: Vec2::new(0.0, 3.0), blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(t().glow * on) }.as_shape(r, round));
@@ -227,8 +219,8 @@ fn effect_cards(ui: &mut egui::Ui, cur: u8, base: Color32, colorful: bool, enter
         paint_glass(&p, rect, 11.0, 0.0, hov.max(on * 0.6));
         if on > 0.01 && t().mist {
             // Selected: a cream outline and a faint moonlight wash, no spark
-            p.add(egui::epaint::Shadow { offset: Vec2::ZERO, blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(0.12 * on) }.as_shape(rect, Rounding::same(18.0)));
-            p.rect_stroke(rect, Rounding::same(18.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
+            p.add(egui::epaint::Shadow { offset: Vec2::ZERO, blur: 16.0, spread: 0.0, color: t().accent.gamma_multiply(0.18 * on) }.as_shape(rect, Rounding::same(11.0)));
+            p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
         } else if on > 0.01 {
             p.add(egui::epaint::Shadow { offset: Vec2::new(0.0, 4.0), blur: 16.0, spread: 0.0, color: t().accent.gamma_multiply(0.35 * on) }.as_shape(rect, Rounding::same(11.0)));
             p.rect_stroke(rect, Rounding::same(11.0), Stroke::new(1.5_f32, t().accent.gamma_multiply(on)));
@@ -358,6 +350,7 @@ pub struct Zen65StudioApp {
     ripples: Vec<(Pos2, f64)>,
     key_search: String,
     stars: Starfield,
+    flies: crate::fx::Fireflies,
     prefs: Prefs,
     logo: Option<egui::TextureHandle>,
 }
@@ -429,6 +422,7 @@ impl Zen65StudioApp {
             ripples: Vec::new(),
             key_search: String::new(),
             stars: Starfield::new(),
+            flies: crate::fx::Fireflies::new(),
             prefs,
             logo: image::load_from_memory(include_bytes!("../assets/logo-128.png")).ok().map(|i| {
                 let i = i.to_rgba8();
@@ -463,7 +457,7 @@ impl Zen65StudioApp {
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            w.rounding = Rounding::same(if t().mist { 14.0 } else { 8.0 });
+            w.rounding = Rounding::same(if t().mist { 10.0 } else { 8.0 });
             w.expansion = 0.0;
         }
         visuals.slider_trailing_fill = true;
@@ -731,7 +725,7 @@ impl Zen65StudioApp {
                 let (tw, th, pad) = (138.0, 36.0, 4.0);
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(tw * tabs.len() as f32 + pad * 2.0, th + pad * 2.0), egui::Sense::hover());
                 let p = ui.painter();
-                let bar_r = if t().mist { bar.height() / 2.0 } else { 14.0 };
+                let bar_r = 14.0;
                 p.rect(bar, Rounding::same(bar_r), t().card_fill, Stroke::new(1.0_f32, t().card_stroke));
                 let idx = tabs.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0) as f32;
                 let x = ui.ctx().animate_value_with_time(egui::Id::new("tab_pill"), idx, 0.22);
@@ -796,8 +790,8 @@ impl Zen65StudioApp {
         let mist = t().mist;
         if mist {
             // A misty slab: fog pane, cream hairline, darker water inside
-            painter.rect(outer_rect, Rounding::same(24.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
-            painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(16.0), t().plate_inner);
+            painter.rect(outer_rect, Rounding::same(18.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
+            painter.rect_filled(outer_rect.shrink(9.0), Rounding::same(12.0), t().plate_inner);
         } else {
             painter.rect_filled(outer_rect.translate(Vec2::new(0.0, 4.0)), Rounding::same(16.0), Color32::from_black_alpha(90));
             painter.rect(outer_rect, Rounding::same(16.0), t().plate_outer, Stroke::new(1.0_f32, t().plate_stroke));
@@ -864,7 +858,7 @@ impl Zen65StudioApp {
             );
             // Lift on hover, sink when pressed (pixels)
             let depth = 6.0 - 4.0 * down_t + 1.0 * hover_t * (1.0 - down_t);
-            let kr = if mist { 11.0 } else { 8.0 };
+            let kr = if mist { 9.0 } else { 8.0 };
 
             // Contact shadow under the cap, shorter when pressed
             if mist {
@@ -915,12 +909,15 @@ impl Zen65StudioApp {
             face_col = mix(face_col, mix(t().accent, Color32::WHITE, 0.3), 0.35 * down_t);
             let top = skirt.top();
             let face = if mist {
-                // Pebble: one soft rounded stone, lit from above (lighter top, darker base)
+                // Frosted glass cap: light catches the top edge, body fades darker toward the base
                 let face = rect.translate(Vec2::new(0.0, 1.5 * down_t - 1.0 * hover_t * (1.0 - down_t)));
-                let lit_top = mix(face_col, t().accent, 0.10 + 0.08 * hover_t);
-                let base = mix(face_col, t().key_side, 0.35);
-                crate::fx::rounded_vgrad(&painter, face, Rounding::same(kr), lit_top, base);
-                painter.rect_stroke(face, Rounding::same(kr), Stroke::new(1.0_f32, t().accent.gamma_multiply(0.10 + 0.12 * hover_t)));
+                let round = Rounding::same(kr);
+                crate::fx::rounded_vgrad(&painter, face, round, mix(face_col, Color32::WHITE, 0.08 + 0.06 * hover_t), mix(face_col, t().key_side, 0.6));
+                painter.line_segment(
+                    [face.left_top() + Vec2::new(kr, 1.0), face.right_top() + Vec2::new(-kr, 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_white_alpha((38.0 + 30.0 * hover_t) as u8)),
+                );
+                painter.rect_stroke(face, round, Stroke::new(1.0_f32, Color32::from_white_alpha((16.0 + 22.0 * hover_t) as u8)));
                 face.shrink(2.0)
             } else {
                 let face = Rect::from_min_max(
@@ -1499,7 +1496,7 @@ impl Zen65StudioApp {
                     }
                 });
                 let (anim, anim_tip) = if t().mist {
-                    ("Drifting mist", "Mist drifts across the lake and the moon shimmers on the water")
+                    ("Fireflies", "Fireflies drift over the moonlit lake; click to scatter them")
                 } else {
                     ("Starfield background", "Falling stars behind the app; click to send a shockwave")
                 };
@@ -1692,8 +1689,8 @@ impl eframe::App for Zen65StudioApp {
         let life = if mist { 1.2 } else { 0.45 };
         if let Some(pos) = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
             self.ripples.push((pos, now));
-            if self.prefs.starfield && !mist {
-                self.stars.shockwave(pos, now);
+            if self.prefs.starfield {
+                if mist { self.flies.scatter(pos) } else { self.stars.shockwave(pos, now) }
             }
         }
         self.ripples.retain(|(_, t)| now - t < life);
@@ -1736,7 +1733,8 @@ impl eframe::App for Zen65StudioApp {
                 if th.mist {
                     crate::fx::moonlit(bg, ctx.screen_rect(), now, self.prefs.starfield);
                     if self.prefs.starfield {
-                        ctx.request_repaint_after(std::time::Duration::from_millis(50)); // mist drifts slowly: 20 fps is plenty
+                        self.flies.update_and_paint(bg, ctx.screen_rect(), now);
+                        ctx.request_repaint_after(std::time::Duration::from_millis(33)); // slow motion: 30 fps is plenty
                     }
                 }
                 for (c, center, rad) in if th.mist { vec![] } else { vec![

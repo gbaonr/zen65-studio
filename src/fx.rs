@@ -276,12 +276,12 @@ pub fn moonlit(p: &Painter, area: Rect, now: f64, animate: bool) {
     let lake = Color32::from_rgb(34, 40, 54); // #222836
     vgrad(p, area, sky_top, lake);
     let cream = Color32::from_rgb(225, 216, 199);
-    // Moon: risen in the quiet gap of the header (between the title and the tabs), with a wide halo
-    let mc = Pos2::new(area.left() + area.width() * 0.335, area.top() + 50.0);
-    radial_glow(p, mc, 360.0, cream.gamma_multiply(0.09));
-    radial_glow(p, mc, 70.0, cream.gamma_multiply(0.20));
-    // Pale disc, slightly hazy
-    p.circle_filled(mc, 18.0, Color32::from_rgb(236, 229, 214).gamma_multiply(0.72));
+    // Moonlight pouring in from beyond the top-right corner (no disc: it read as a button)
+    let mc = Pos2::new(area.right() - 60.0, area.top() - 80.0);
+    radial_glow(p, mc, 900.0, cream.gamma_multiply(0.10));
+    radial_glow(p, mc, 340.0, cream.gamma_multiply(0.14));
+    // Cool lavender-grey haze rising from the lower left (#747883)
+    radial_glow(p, Pos2::new(area.left() + 120.0, area.bottom() + 60.0), 620.0, Color32::from_rgb(116, 120, 131).gamma_multiply(0.16));
     let t = if animate { now as f32 } else { 0.0 };
     // Mist: wide, flat glows drifting slowly left/right at different speeds
     let bands = [(0.32, 0.05, 520.0, 0.07), (0.58, -0.035, 640.0, 0.06), (0.84, 0.025, 700.0, 0.075)];
@@ -308,5 +308,71 @@ pub fn water_ripple(p: &Painter, c: Pos2, k: f32) {
             c + Vec2::new(a.cos() * r.x, a.sin() * r.y)
         }).collect();
         p.add(egui::Shape::closed_line(pts, Stroke::new(1.4 * (1.0 - kk) + 0.3, cream.gamma_multiply(0.7 * (1.0 - kk)))));
+    }
+}
+
+struct Fly {
+    p: Pos2,
+    v: Vec2,
+    phase: f32,
+    speed: f32,
+}
+
+/// Moon Haze's own animation: fireflies ("đom đóm") wandering over the lake, each pulsing
+/// softly. A click scatters the nearby ones. ponytail: 46 particles, a few circles each.
+pub struct Fireflies {
+    rng: Rng,
+    flies: Vec<Fly>,
+    area: Rect,
+    last_t: f64,
+}
+
+impl Fireflies {
+    pub fn new() -> Self {
+        Self { rng: Rng(0xD1B5_4A32_D192_ED03), flies: Vec::new(), area: Rect::NOTHING, last_t: 0.0 }
+    }
+
+    pub fn scatter(&mut self, c: Pos2) {
+        for f in &mut self.flies {
+            let d = f.p - c;
+            let dist = d.length().max(1.0);
+            if dist < 220.0 {
+                f.v += d / dist * 260.0 * (1.0 - dist / 220.0);
+            }
+        }
+    }
+
+    pub fn update_and_paint(&mut self, p: &Painter, area: Rect, now: f64) {
+        if self.area != area || self.flies.is_empty() {
+            self.area = area;
+            self.flies = (0..34)
+                .map(|_| Fly {
+                    p: Pos2::new(self.rng.range(area.left(), area.right()), self.rng.range(area.top(), area.bottom())),
+                    v: Vec2::ZERO,
+                    phase: self.rng.range(0.0, std::f32::consts::TAU),
+                    speed: self.rng.range(8.0, 20.0),
+                })
+                .collect();
+        }
+        let dt = ((now - self.last_t) as f32).clamp(0.0, 0.1);
+        self.last_t = now;
+        let t = now as f32;
+        let warm = Color32::from_rgb(236, 222, 150); // pale firefly yellow, warm against the slate
+        for f in &mut self.flies {
+            // Lazy wandering: heading turns slowly with time; click impulses fade out
+            let a = (t * 0.25 + f.phase * 3.0).sin() * 2.2 + f.phase;
+            let wander = Vec2::angled(a) * f.speed;
+            f.v += (wander - f.v) * (dt * 1.2).min(1.0);
+            f.p += f.v * dt;
+            // Wrap around the edges
+            if f.p.x < area.left() - 10.0 { f.p.x = area.right() + 5.0; }
+            if f.p.x > area.right() + 10.0 { f.p.x = area.left() - 5.0; }
+            if f.p.y < area.top() - 10.0 { f.p.y = area.bottom() + 5.0; }
+            if f.p.y > area.bottom() + 10.0 { f.p.y = area.top() - 5.0; }
+            // Slow breathing glow: mostly dim, brief bright moments
+            let pulse = (0.5 + 0.5 * (t * 0.9 + f.phase * 5.0).sin()).powi(3);
+            radial_glow(p, f.p, 7.0 + 9.0 * pulse, warm.gamma_multiply(0.10 + 0.40 * pulse));
+            p.circle_filled(f.p, 1.2 + 0.6 * pulse, Color32::from_rgb(255, 250, 215).gamma_multiply(0.45 + 0.55 * pulse));
+        }
     }
 }

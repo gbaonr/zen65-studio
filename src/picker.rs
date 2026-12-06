@@ -234,11 +234,17 @@ fn cap(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, lit: bool, curr
     let p = ui.painter();
 
     if t().mist {
-        // Line-art cap: cream outline on fog; the current one is filled moon-cream with dark text
-        let r = rect.shrink(1.0).translate(Vec2::new(0.0, 1.0 * down));
-        let round = Rounding::same(10.0);
+        // Small frosted-glass cap; the current one gets a cream rim and a soft moonlight glow
+        let r = rect.shrink(1.0).translate(Vec2::new(0.0, 1.0 * down - 1.0 * hov * (1.0 - down)));
+        let round = Rounding::same(8.0);
+        if current {
+            p.add(egui::epaint::Shadow { offset: Vec2::ZERO, blur: 14.0, spread: 0.0, color: t().accent.gamma_multiply(0.22 * alpha) }.as_shape(r, round));
+        }
         let fill = if current { t().pick_face_cur } else { t().pick_face.lerp_to_gamma(t().pick_face_hover, hov) };
-        p.rect(r, round, fill.gamma_multiply(alpha), Stroke::new(1.0_f32, t().accent.gamma_multiply((0.28 + 0.5 * hov) * alpha)));
+        crate::fx::rounded_vgrad(p, r, round, fill.gamma_multiply(alpha), fill.lerp_to_gamma(t().key_side, 0.5).gamma_multiply(alpha));
+        p.line_segment([r.left_top() + Vec2::new(8.0, 1.0), r.right_top() + Vec2::new(-8.0, 1.0)], Stroke::new(1.0_f32, Color32::from_white_alpha(((30.0 + 30.0 * hov) * alpha) as u8)));
+        let rim = if current { t().act_border } else { Color32::from_white_alpha((18.0 + 26.0 * hov) as u8) };
+        p.rect_stroke(r, round, Stroke::new(1.0_f32, rim.gamma_multiply(alpha)));
         let size = if label.chars().count() <= 2 { 15.0 } else if label.chars().count() > 8 { 11.0 } else { 12.5 };
         let col = if current { t().act_text } else { mix_text(hov) };
         crate::fx::fit_text(p, r.center(), egui::Align2::CENTER_CENTER, label, r.width() - 8.0, size, 8.0, col.gamma_multiply(alpha));
@@ -390,8 +396,10 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
     // Body: shadow, base, glossy top
     let mist = t().mist;
     if mist {
-        // Line-art: just a cream outline on fog
-        p.add(egui::Shape::convex_polygon(body.clone(), t().pick_face, Stroke::new(1.2_f32, t().accent.gamma_multiply(0.6))));
+        // Frosted glass body: soft shadow, translucent fill, pale rim
+        let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 6.0)).collect();
+        p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(60), Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(body.clone(), t().pick_face, Stroke::new(1.0_f32, Color32::from_white_alpha(46))));
     } else {
         let shadow: Vec<Pos2> = body.iter().map(|q| *q + Vec2::new(0.0, 8.0)).collect();
         p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(110), Stroke::NONE));
@@ -448,7 +456,7 @@ pub fn mouse(ui: &mut egui::Ui, query: &str, current: [u8; 3]) -> Option<[u8; 3]
 
         let base = if cur { t().mouse_cur } else { t().pick_face };
         let fill = base.lerp_to_gamma(t().pick_face_hover, hov * 0.8).gamma_multiply(vis);
-        let edge = if cur { t().accent } else if mist { t().accent.gamma_multiply(0.35 + 0.45 * hov) } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
+        let edge = if cur { t().act_border } else if mist { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) } else { Color32::from_white_alpha((30.0 + 50.0 * hov) as u8) };
         match shape {
             Part::Poly(pts) if pts.len() > 2 => {
                 p.add(egui::Shape::convex_polygon(pts, fill, Stroke::new(1.0_f32, edge.gamma_multiply(vis))));
