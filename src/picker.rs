@@ -167,7 +167,7 @@ fn grid(list: &[(&str, [u8; 3])], items: &[(&str, &str)], cols: usize, w: f32) -
 pub fn media() -> Vec<Section> {
     let m = MEDIA_KEYS;
     vec![
-        Section { title: "Playback", keys: grid(m, &[("Prev Track", "⏮ Prev"), ("Play/Pause", "⏯ Play"), ("Next Track", "⏭ Next"), ("Stop", "⏹ Stop")], 4, 1.6) },
+        Section { title: "Playback", keys: grid(m, &[("Prev Track", "⏮ Prev"), ("Play/Pause", "▶ Play"), ("Next Track", "⏭ Next"), ("Stop", "⏹ Stop")], 4, 1.6) },
         Section { title: "Volume", keys: grid(m, &[("Mute", "🔇 Mute"), ("Vol -", "🔉 Vol −"), ("Vol +", "🔊 Vol +")], 3, 1.6) },
         Section { title: "Screen", keys: grid(m, &[("Bright -", "☀ Dim"), ("Bright +", "☀ Bright")], 2, 1.6) },
         Section { title: "Launch", keys: grid(m, &[("Media", "Player"), ("Browser", "Browser"), ("Mail", "Mail"), ("Calc", "Calc"), ("Search", "Search")], 5, 1.6) },
