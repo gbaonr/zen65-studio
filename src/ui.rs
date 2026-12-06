@@ -642,36 +642,9 @@ impl Zen65StudioApp {
         self.set_ok(format!("Restored keyboard config from {label}."));
     }
 
-    /// One header row: ☰ menu (reload/undo/backup/restore), logo + status, and the section tabs.
+    /// One header row: logo + status, the section tabs, and a ☰ menu (reload/undo/backup/restore) at the far right.
     fn render_header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            // ☰ menu: the rarely used file/device actions, shown only when opened
-            let menu = ui.add_sized([40.0, 40.0], ghost_btn("☰")).on_hover_text("Menu: reload, undo, backup, restore");
-            let popup_id = ui.make_persistent_id("main_menu");
-            if menu.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(popup_id));
-            }
-            egui::popup::popup_below_widget(ui, popup_id, &menu, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                ui.set_min_width(220.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                let item = |ui: &mut egui::Ui, text: &str, tip: &str| ui.add_sized([ui.available_width(), 34.0], ghost_btn(text)).on_hover_text(tip).clicked();
-                if item(ui, "⟳  Reload", "Read the config again from the keyboard") {
-                    self.refresh_from_keyboard();
-                }
-                if self.initial_backup.is_some() && item(ui, "↺  Undo all", "Restore the config the keyboard had when this app opened") {
-                    if let Some(b) = self.initial_backup.clone() {
-                        self.restore_from_backup(b, "initial session snapshot");
-                    }
-                }
-                if item(ui, "⬇  Backup…", "Save the keyboard's current config to a file") {
-                    self.save_backup_dialog();
-                }
-                if item(ui, "⬆  Restore…", "Load a backup file and write it to the keyboard") {
-                    self.restore_backup_dialog();
-                }
-            });
-            ui.add_space(6.0);
-
             if let Some(tex) = &self.logo {
                 ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), [40.0, 40.0])));
             }
@@ -688,6 +661,43 @@ impl Zen65StudioApp {
 
             // Section tabs, right-aligned in the same row; a glass pill slides to the active one
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // ☰ menu at the far right: the rarely used file/device actions, shown only when opened
+                let menu = ui.add_sized([40.0, 40.0], ghost_btn("☰")).on_hover_text("Menu: reload, undo, backup, restore");
+                let popup_id = ui.make_persistent_id("main_menu");
+                if menu.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(popup_id));
+                }
+                egui::popup::popup_below_widget(ui, popup_id, &menu, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_width(168.0);
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    // Compact rows: icon + label, left aligned, hover highlight
+                    let item = |ui: &mut egui::Ui, icon: &str, text: &str, tip: &str| {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), egui::Sense::click());
+                        let p = ui.painter();
+                        if resp.hovered() {
+                            p.rect_filled(r, Rounding::same(6.0), t().bg_key_hover);
+                        }
+                        let col = if resp.hovered() { t().act_text } else { t().text };
+                        p.text(r.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, icon, FontId::proportional(13.0), t().muted);
+                        p.text(r.left_center() + Vec2::new(32.0, 0.0), egui::Align2::LEFT_CENTER, text, FontId::proportional(13.0), col);
+                        resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                    };
+                    if item(ui, "⟳", "Reload", "Read the config again from the keyboard") {
+                        self.refresh_from_keyboard();
+                    }
+                    if self.initial_backup.is_some() && item(ui, "↺", "Undo all", "Restore the config the keyboard had when this app opened") {
+                        if let Some(b) = self.initial_backup.clone() {
+                            self.restore_from_backup(b, "initial session snapshot");
+                        }
+                    }
+                    if item(ui, "⬇", "Backup…", "Save the keyboard's current config to a file") {
+                        self.save_backup_dialog();
+                    }
+                    if item(ui, "⬆", "Restore…", "Load a backup file and write it to the keyboard") {
+                        self.restore_backup_dialog();
+                    }
+                });
+                ui.add_space(8.0);
                 let tabs = [
                     (MainTab::Light, "💡  Lighting"),
                     (MainTab::Keys, "⌨  Keys & Layers"),
